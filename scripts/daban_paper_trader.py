@@ -39,82 +39,56 @@ KPL_BASE = {"apiv": "w35", "PhoneOSNew": "1", "VerSion": "5.13.0.2"}
 H_KPL = {"User-Agent": "Dalvik/2.1.0"}
 FEE_ONE_WAY = 0.0020
 INITIAL_CAPITAL = 1_000_000.0
-MIN_SEAL_SECS = 180.0  # Hard >= 09:33:00 no-flash-seal ban
+MIN_SEAL_SECS = 300.0        # Unified HARD >= 09:35:00 no-flash-seal ban across all strategies
+MAX_SEALED_STALE_MINS = 5.0  # Live anti-dead-seal guard: skip stocks already sealed > 5 min before scan
 
 STRATEGIES: dict[str, dict[str, Any]] = {
     "b13_v3": {
         "label": "打板v3(B13双引擎)",
         "state_dir": REPO_ROOT / "data/local/paper-daban-v3",
         "max_positions": 3,
+        "min_seal_secs": 300.0,
         "scan_end_mins": 120.0,   # 11:30
         "scan_end_hhmm": (11, 32),
+        "harsh_sell": True,
         "footer": (
             "\n---\n"
-            "**策略说明（`B13_BrokenOpenCut` 打板v3·100万模拟盘）**：覆盖主板/创业板/科创板，强制剔除一字板与开盘3分钟内秒板（`>=09:33`）。"
-            "大盘10日线多头+放量时启动双引擎：**引擎1(40%仓)**打昨日炸板今日高开的主线弱转强反包；**引擎2(30%仓)**打高晋级率(>=28%)下的实时主线低位首板。"
-            "退出采用`BrokenOpenCut`（炸板次日弱开09:25止损，其余断板收盘卖）。\n"
-            "**历史回测参考（100万，含炸板池+双边40bps，已剔除<09:33秒板）**："
-            "2024 `+46.7%` ｜ 2025 `+23.0%` ｜ 2026 YTD **`+73.2%`**（`>=09:35` `+74.0%`，最大回撤 `-5.1%`，10组随机压力测试全正中位数 `+45.9%`）｜ 2026 9–12月 **`+9.1%`**（回撤 `-2.9%`）。"
+            "**策略说明（`B13_BrokenOpenCut` 打板v3·低回撤基准·100万模拟盘）**：主板/创业板/科创板全覆盖，统一强制`>=09:35`防秒板+盘中防买死封股(`<=5分钟`)+严苛卖不出规则(-7%恐慌竞价/近跌停顺延+100bps竞价滑点)。"
+            "大盘10日线多头+放量时启动双引擎：S1(40%仓)主线弱转强；S2(30%仓)高晋级低位主线首板，退出采用`BrokenOpenCut`。\n"
+            "**统一严苛口径回测（`>=09:35`+严苛卖不出+100bps竞价滑点）**："
+            "2024 `+42.1%` ｜ 2025 `+5.6%` ｜ 2026 YTD **`+71.5%`**（回撤仅 **`-5.5%`**，10/10 MC全正中位 `+41.8%`）｜ 2026 9–12月 `+9.1%`。"
         ),
     },
     "f6a_triengine": {
-        "label": "打板F6a(三引擎旗舰)",
+        "label": "打板F6a(三引擎均衡)",
         "state_dir": REPO_ROOT / "data/local/paper-daban-f6a",
         "max_positions": 3,
+        "min_seal_secs": 300.0,
         "scan_end_mins": 270.0,   # 14:00
         "scan_end_hhmm": (14, 5),
+        "harsh_sell": True,
         "footer": (
             "\n---\n"
-            "**策略说明（`F6a_TriEngine_Flagship` 三引擎旗舰·100万模拟盘）**：主板/创业板/科创板全覆盖，强制剔除一字板与`<09:33`秒板，扫描延续至下午`14:00`。"
-            "大盘10日线多头+放量时：**S1(45%仓,09:33-11:00)**主线弱转强；**S2(35%仓,09:33-11:30)**高晋级(>=28%)低位主线首板；**S3(30%仓,10:30-14:00)**高情绪(>=60)+高溢价(>=2%)主线低位共振。"
-            "退出采用`BrokenOpenCut`。\n"
-            "**历史回测参考（100万，含炸板池+双边40bps，已剔除<09:33秒板）**："
-            "2024 `+35.9%` ｜ 2025 **`+141.9%`**（4/4半年全正，190笔）｜ 2026 YTD **`+66.4%`**（`>=09:35` `+57.5%`，最大回撤 `-8.1%`，10组随机压力测试 9/10正中位数 `+34.1%`）｜ 2026 9–12月 **`+10.4%`**。"
-        ),
-    },
-    "f6b_turbo50": {
-        "label": "打板F6b(双槽涡轮50%)",
-        "state_dir": REPO_ROOT / "data/local/paper-daban-f6b",
-        "max_positions": 2,
-        "scan_end_mins": 120.0,   # 11:30
-        "scan_end_hhmm": (11, 32),
-        "footer": (
-            "\n---\n"
-            "**策略说明（`F6b_B13_Turbo_W50_P2` 双槽涡轮版·100万模拟盘）**：主板/创业板/科创板全覆盖，强制剔除一字板与`<09:33`秒板。"
-            "大盘10日线多头+放量时集中进攻（最多只持2只）：**S1(50%重仓)**主线弱转强反包；**S2(45%重仓)**高晋级(>=28%)实时主线低位首板。"
-            "退出采用`BrokenOpenCut`严控回撤。\n"
-            "**历史回测参考（100万，含炸板池+双边40bps，已剔除<09:33秒板）**："
-            "2024 **`+71.2%`** ｜ 2025 `-5.7%` ｜ 2026 YTD **`+92.1%`**（`>=09:35` `+73.0%`，最大回撤仅 `-6.3%`，10组随机压力测试 **10/10全正**中位数 `+52.9%`）｜ 2026 9–12月 **`+6.9%`**。"
-        ),
-    },
-    "f1b_20cm": {
-        "label": "打板F1b(20cm专精)",
-        "state_dir": REPO_ROOT / "data/local/paper-daban-f1b",
-        "max_positions": 3,
-        "scan_end_mins": 270.0,   # 14:00
-        "scan_end_hhmm": (14, 5),
-        "footer": (
-            "\n---\n"
-            "**策略说明（`F1b_20cm_Promo_OpenCut` 20cm专精·100万模拟盘）**：只做**创业板(300/301)+科创板(688/689) 20cm涨停**，强制剔除一字板与`<09:33`秒板，扫描时段`09:33-14:00`。"
-            "大盘10日线多头+放量+跌停<=10+（晋级率>=25%或昨涨停溢价>=1.5%）时，单票**40%仓**打实时同题材>=2家且20日涨幅<=30%的20cm标的，退出采用`BrokenOpenCut`。\n"
-            "**历史回测参考（100万，纯20cm，含炸板池+双边40bps，已剔除<09:33秒板）**："
-            "2024 **`+49.9%`** ｜ 2025 `-13.4%` ｜ 2026 YTD **`+41.0%`**（75笔，**`>=09:35` 高达 `+46.7%`**，最大回撤 `-25.8%`，10组随机压力测试 7/10正）｜ 2026 9–12月 **`+7.7%`**。"
+            "**策略说明（`F6a_TriEngine` 三引擎均衡·100万模拟盘）**：主板/创业板/科创板全覆盖，统一强制`>=09:35`+盘中防买死封股(`<=5分钟`)+严苛卖不出规则，扫描至`14:00`。"
+            "大盘10日线多头+放量时：S1(45%)弱转强 + S2(35%)高晋级低位首板 + S3(30%)午盘高溢价主线，退出采用`BrokenOpenCut`。\n"
+            "**统一严苛口径回测（`>=09:35`+严苛卖不出+100bps竞价滑点）**："
+            "2024 `+37.9%` ｜ 2025 **`+123.6%`** ｜ 2026 YTD **`+53.6%`**（回撤 `-8.5%`，10/10 MC全正中位 `+24.5%`）｜ 2026 9–12月 `+10.4%`。"
         ),
     },
     "f7_allweather_ice": {
         "label": "打板F7(全天候冰点旗舰)",
         "state_dir": REPO_ROOT / "data/local/paper-daban-f7",
         "max_positions": 2,
-        "min_seal_secs": 300.0,   # >= 09:35:00 (auditor-endorsed production floor)
-        "scan_end_mins": 270.0,   # 14:00
+        "min_seal_secs": 300.0,
+        "scan_end_mins": 270.0,
         "scan_end_hhmm": (14, 5),
+        "harsh_sell": True,
         "footer": (
             "\n---\n"
-            "**策略说明（`F7_AllWeather_Ice` 全天候冰点旗舰·100万模拟盘·监督审计PASS）**：覆盖主板/创业板/科创板，强制剔除一字板与`<09:35`秒板，双槽浓缩复利（`max_pos=2`），扫描时段`09:35-14:00`。"
-            "大盘10日线多头+放量时启用牛/常态三引擎：**S1(50%仓,09:35-11:00)**主线弱转强、**S2(50%仓,09:35-11:30)**高晋级低位主线首板、**S3(45%仓,10:30-14:00)**高情绪高溢价主线共振；"
-            "熊市/退潮期当昨日情绪到达冰点(`mood<=30`)时，自动激活**S4(50%仓,09:35-10:30)**情绪冰点早盘低位首板反攻。退出采用`BrokenOpenCut`。\n"
-            "**历史回测参考（100万，含炸板池+双边40bps，生产版`>=09:35` / 对照`>=09:33`）**："
-            "2024 **`+190.6%`** (`+150.1%`) ｜ 2025 **`+113.0%`** (`+120.0%`) ｜ 2026 YTD **`+106.7%`** (`+96.4%`，回撤 `-11.9%`，10组MC压力测试 **10/10正**中位 `+73.8%`) ｜ 2026 9–12月 **`+29.8%`** (`+12.4%`，10组MC 9/10正中位 `+31.2%`)。"
+            "**策略说明（`F7_AllWeather_Ice` 全天候冰点旗舰·100万模拟盘·审计PASS）**：主板/创业板/科创板全覆盖，统一强制`>=09:35`+防买死封股(`<=5分钟`)+严苛卖不出规则，双槽`50%/45%`。"
+            "牛市三引擎(S1/S2/S3) + 熊市S4情绪冰点(`mood<=30`,09:35-10:30)早盘低位首板反攻，退出采用`BrokenOpenCut`。\n"
+            "**统一严苛口径回测（`>=09:35`+严苛卖不出+100bps竞价滑点）**："
+            "2024 **`+186.7%`** ｜ 2025 **`+106.7%`** ｜ 2026 YTD **`+98.4%`**（回撤 `-12.3%`，10/10 MC全正中位 `+61.4%`）｜ 2026 9–12月 **`+28.0%`**（8/10 MC中位 `+29.8%`）。"
         ),
     },
     "f8a_bias12_holdg2d": {
@@ -129,11 +103,10 @@ STRATEGIES: dict[str, dict[str, Any]] = {
         "bias20_max": 0.12,
         "footer": (
             "\n---\n"
-            "**策略说明（`F8a / R8_06` 防追高阳线续持·100万模拟盘·严苛卖不出审计通过）**：主板/创业板/科创板全覆盖，强制`>=09:35`且`BIAS20<=12%`防追高，双槽`65%/55%`。"
-            "五引擎：牛市S1弱转强/S2高晋级首板/S3午盘主线 + 熊市S4情绪冰点(`mood<=30`) + S5急跌低情绪(`cyb5d<=-6%或sh5d<=-3.5%且mood<=45`)；"
-            "退出采用`BrokenOpenCut`(-7%恐慌竞价锁死顺延)+`HoldGreen2D`(T+1收阳>=+1%续持至T+2)+收盘近跌停锁死顺延。\n"
-            "**严苛卖不出历史回测（100万，含炸板池+100bps竞价滑点+跌停/竞价锁死）**："
-            "2024 **`+105.8%`** ｜ 2025 **`+94.4%`** ｜ 2026 YTD **`+230.8%`**（回撤 `-17.6%`，**10/10 MC全正**中位 `+100.8%`，最差 `+30.2%`）｜ 2026 9–12月 **`+55.8%`**（8/10 MC中位 `+31.8%`）。"
+            "**策略说明（`F8a / R8_06` 防追高阳线续持·100万模拟盘·最稳首选）**：主板/创业板/科创板全覆盖，强制`>=09:35`+`BIAS20<=12%`防追高+防买死封股(`<=5分钟`)+严苛卖不出规则，双槽`65%/55%`。"
+            "五引擎：牛市S1/S2/S3 + 熊市S4情绪冰点(`mood<=30`) + S5急跌低情绪(`cyb5d<=-6%或sh5d<=-3.5%且mood<=45`)；退出`BrokenOpenCut`+`HoldGreen2D`(T+1收阳>=+1%续持至T+2)。\n"
+            "**统一严苛口径回测（`>=09:35`+严苛卖不出+100bps竞价滑点）**："
+            "2024 **`+105.8%`** ｜ 2025 **`+94.4%`** ｜ 2026 YTD **`+230.8%`**（回撤 `-17.6%`，9/10 MC中位 `+75.3%`）｜ 2026 9–12月 **`+55.8%`**（8/10 MC中位 `+25.0%`）。"
         ),
     },
     "f8b_w75_holds2d": {
@@ -147,11 +120,10 @@ STRATEGIES: dict[str, dict[str, Any]] = {
         "harsh_sell": True,
         "footer": (
             "\n---\n"
-            "**策略说明（`F8b / R8_07` 强阳续持75%·100万模拟盘·严苛卖不出审计通过）**：主板/创业板/科创板全覆盖，强制`>=09:35`，双槽优先加权`75%/60%`。"
-            "五引擎：牛市S1/S2/S3 + 熊市S4情绪冰点(`mood<=30`) + S5急跌低情绪(`cyb5d<=-6%或sh5d<=-3.5%且mood<=45`)；"
-            "退出采用`BrokenOpenCut`(-7%恐慌竞价顺延)+`HoldStrongGreen2D`(T+1大阳>=+3%续持至T+2)+收盘近跌停顺延。\n"
-            "**严苛卖不出历史回测（100万，含炸板池+100bps竞价滑点+跌停/竞价锁死）**："
-            "2024 **`+113.9%`** ｜ 2025 **`+96.6%`** ｜ 2026 YTD **`+262.0%`**（回撤 `-17.0%`，**10/10 MC全正**中位 `+89.1%`，最差 `+7.8%`）｜ 2026 9–12月 **`+61.9%`**（7/10 MC中位 `+41.0%`）。"
+            "**策略说明（`F8b / R8_07` 强阳续持75%·100万模拟盘）**：主板/创业板/科创板全覆盖，强制`>=09:35`+防买死封股(`<=5分钟`)+严苛卖不出规则，双槽优先加权`75%/60%`。"
+            "五引擎(S1/S2/S3+S4冰点+S5急跌低情绪)；退出`BrokenOpenCut`+`HoldStrongGreen2D`(T+1大阳>=+3%续持至T+2)。\n"
+            "**统一严苛口径回测（`>=09:35`+严苛卖不出+100bps竞价滑点）**："
+            "2024 **`+113.9%`** ｜ 2025 **`+96.6%`** ｜ 2026 YTD **`+262.0%`**（回撤 `-17.0%`，10/10 MC全正中位 `+89.2%`）｜ 2026 9–12月 **`+61.9%`**（8/10 MC中位 `+30.8%`）。"
         ),
     },
     "f8c_w75_holdg2d": {
@@ -165,11 +137,10 @@ STRATEGIES: dict[str, dict[str, Any]] = {
         "harsh_sell": True,
         "footer": (
             "\n---\n"
-            "**策略说明（`F8c / R8_08` 阳线续持75%·100万模拟盘·严苛卖不出审计通过）**：主板/创业板/科创板全覆盖，强制`>=09:35`，双槽优先加权`75%/60%`。"
-            "五引擎：牛市S1/S2/S3 + 熊市S4情绪冰点(`mood<=30`) + S5急跌低情绪(`cyb5d<=-6%或sh5d<=-3.5%且mood<=45`)；"
-            "退出采用`BrokenOpenCut`(-7%恐慌竞价顺延)+`HoldGreen2D`(T+1收阳>=+1%续持至T+2)+收盘近跌停顺延。\n"
-            "**严苛卖不出历史回测（100万，含炸板池+100bps竞价滑点+跌停/竞价锁死）**："
-            "2024 **`+162.7%`** ｜ 2025 **`+104.7%`** ｜ 2026 YTD **`+277.1%`**（回撤 `-17.0%`，9/10 MC中位 `+90.6%`）｜ 2026 9–12月 **`+61.9%`**（8/10 MC中位 `+37.0%`）。"
+            "**策略说明（`F8c / R8_08` 阳线续持75%·100万模拟盘·3年收益最高）**：主板/创业板/科创板全覆盖，强制`>=09:35`+防买死封股(`<=5分钟`)+严苛卖不出规则，双槽优先加权`75%/60%`。"
+            "五引擎(S1/S2/S3+S4冰点+S5急跌低情绪)；退出`BrokenOpenCut`+`HoldGreen2D`(T+1收阳>=+1%续持至T+2)。\n"
+            "**统一严苛口径回测（`>=09:35`+严苛卖不出+100bps竞价滑点）**："
+            "2024 **`+162.7%`** ｜ 2025 **`+104.7%`** ｜ 2026 YTD **`+277.1%`**（回撤 `-17.0%`，10/10 MC全正中位 `+72.1%`）｜ 2026 9–12月 **`+61.9%`**（8/10 MC中位 `+29.6%`）。"
         ),
     },
 }
@@ -525,15 +496,16 @@ def phase_pre_open(strategy_id: str, session: requests.Session, state: dict[str,
         save_account(strategy_id, state)
 
     eng_str = " ｜ ".join(f"**{e} 开启**" for e in active_engines) if active_engines else "**全部关闭（今日空仓防守）**"
+    action_tag = "【卖出】" if open_cuts else "【未操作】"
     md = (
-        f"### 你好 calm，{spec['label']}·盘前风控 ({today} 09:26)\n"
+        f"### {action_tag}好｜calm，{spec['label']}·盘前风控 ({today} 09:26)\n"
         f"- **昨日市场 ({prev_day})**：情绪 `{prev_mood}` ｜ 放量比 `{vol_ratio:.2f}` ｜ 涨停 `{len(prev_zt)}` / 炸板 `{len(prev_zb)}` / 跌停 `{len(prev_dt)}`\n"
         f"- **短线生态**：连板晋级率 `{promo_rate:.1f}%` ｜ 昨涨停溢价 `{zt_prem*100:+.2f}%` ｜ 10日线(沪/创) `{'多' if sh_above_ma10 else '空'}/{'多' if cyb_above_ma10 else '空'}`\n"
         f"- **今日总开关**：{eng_str}\n"
         f"- **09:25 弱开止损 (BrokenOpenCut)**：{', '.join(open_cuts) if open_cuts else '无触发'}\n"
         f"- **当前账户**：可用现金 `¥{state['cash']:,.2f}` ｜ 持仓 `{len(state['holdings'])}/{spec['max_positions']}` 只"
     )
-    dt_res = send_dingtalk(strategy_id, f"你好：{spec['label']}盘前风控 {today}", md, dry_run=dry_run)
+    dt_res = send_dingtalk(strategy_id, f"{action_tag}好｜{spec['label']}盘前风控 {today}", md, dry_run=dry_run)
     return {"status": "OK", "strategy": strategy_id, "phase": "pre_open", "active_engines": active_engines, "open_cuts": open_cuts, "dingtalk": dt_res}
 
 
@@ -600,6 +572,10 @@ def phase_intraday_scan(strategy_id: str, session: requests.Session, state: dict
             continue
         min_seal_mins = spec.get("min_seal_secs", MIN_SEAL_SECS) / 60.0
         if r["seal_mins"] < min_seal_mins or r["seal_mins"] > spec["scan_end_mins"]:
+            continue
+        # Live Anti-Dead-Seal Guard: skip stocks already locked at limit-up for > 5 min before scan!
+        now_seal_mins = (now.hour - 9) * 60 + (now.minute - 30) + now.second / 60.0
+        if not dry_run and r["is_sealed_now"] and (now_seal_mins - r["seal_mins"]) > MAX_SEALED_STALE_MINS:
             continue
         q = quotes.get(code_to_tx(code))
         if not q or q["prev_close"] <= 0 or q["open"] <= 0:
@@ -686,14 +662,15 @@ def phase_intraday_scan(strategy_id: str, session: requests.Session, state: dict
         save_account(strategy_id, state)
 
     if new_buys or dry_run:
+        action_tag = "【买入】" if new_buys else "【未操作】"
         lines = [f"- **{b['name']}({b['code']})**｜{b['engine']}｜封板 `{b['seal_hhmmss']}`｜开盘 `{b['open_gap_pct']:+.1f}%`｜买价 `¥{b['buy_px']}` × `{b['shares']}股`｜行业 `{b['industry']}`" for b in new_buys]
         md = (
-            f"### 你好 calm，{spec['label']}·盘中扫板 ({today} {now.strftime('%H:%M')})\n"
+            f"### {action_tag}好｜calm，{spec['label']}·盘中扫板 ({today} {now.strftime('%H:%M')})\n"
             f"- 实时触板池：涨停 `{len(df_zt) if df_zt is not None else 0}` / 炸板 `{len(df_zb) if df_zb is not None else 0}`\n"
-            f"- **本轮模拟买入 ({len(new_buys)} 笔)**：\n" + ("\n".join(lines) if lines else "- 本轮无符合规则与 >=09:33 红线的新标的") +
+            f"- **本轮模拟买入 ({len(new_buys)} 笔)**：\n" + ("\n".join(lines) if lines else "- 本轮无符合规则、>=09:35 与防死封(<=5分钟)红线的新标的") +
             f"\n- **当前账户**：可用现金 `¥{state['cash']:,.2f}` ｜ 持仓 `{len(state['holdings'])}/{spec['max_positions']}` 只"
         )
-        dt_res = send_dingtalk(strategy_id, f"你好：{spec['label']}盘中扫板 {today}", md, dry_run=dry_run)
+        dt_res = send_dingtalk(strategy_id, f"{action_tag}好｜{spec['label']}盘中扫板 {today}", md, dry_run=dry_run)
     else:
         dt_res = {"skipped": "no_new_buys"}
 
@@ -776,15 +753,16 @@ def phase_close_settle(strategy_id: str, session: requests.Session, state: dict[
         }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     win_rate = round(state["winning_trades"] / state["closed_trades"] * 100.0, 1) if state["closed_trades"] else 0.0
+    action_tag = "【卖出】" if sold_today else "【未操作】"
     md = (
-        f"### 你好 calm，{spec['label']}·收盘战报 ({today} 15:05)\n"
+        f"### {action_tag}好｜calm，{spec['label']}·收盘战报 ({today} 15:05)\n"
         f"- **账户总资产**：`¥{equity:,.2f}`（累计收益 **`{total_ret:+.2f}%`** ｜ 最大回撤 `{state['max_drawdown_pct']:+.2f}%`）\n"
         f"- **可用现金**：`¥{state['cash']:,.2f}` ｜ 已平仓 `{state['closed_trades']}` 笔（胜率 `{win_rate:.1f}%`）\n"
         f"- **今日断板卖出**：{', '.join(sold_today) if sold_today else '无'}\n"
         f"- **当前持仓 ({len(state['holdings'])}/{spec['max_positions']})**：\n" +
         ("\n".join(f"  - {s}" for s in held_summary) if held_summary else "  - 空仓")
     )
-    dt_res = send_dingtalk(strategy_id, f"你好：{spec['label']}收盘战报 {today}", md, dry_run=dry_run)
+    dt_res = send_dingtalk(strategy_id, f"{action_tag}好｜{spec['label']}收盘战报 {today}", md, dry_run=dry_run)
     return {"status": "OK", "strategy": strategy_id, "phase": "close_settle", "equity": equity, "total_ret_pct": total_ret, "dingtalk": dt_res}
 
 
