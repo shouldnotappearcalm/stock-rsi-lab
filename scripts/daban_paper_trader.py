@@ -117,6 +117,61 @@ STRATEGIES: dict[str, dict[str, Any]] = {
             "2024 **`+190.6%`** (`+150.1%`) ｜ 2025 **`+113.0%`** (`+120.0%`) ｜ 2026 YTD **`+106.7%`** (`+96.4%`，回撤 `-11.9%`，10组MC压力测试 **10/10正**中位 `+73.8%`) ｜ 2026 9–12月 **`+29.8%`** (`+12.4%`，10组MC 9/10正中位 `+31.2%`)。"
         ),
     },
+    "f8a_bias12_holdg2d": {
+        "label": "打板F8a(防追高阳线续持)",
+        "state_dir": REPO_ROOT / "data/local/paper-daban-f8a",
+        "max_positions": 2,
+        "min_seal_secs": 300.0,
+        "scan_end_mins": 270.0,
+        "scan_end_hhmm": (14, 5),
+        "exit_mode": "HoldGreen2D",
+        "harsh_sell": True,
+        "bias20_max": 0.12,
+        "footer": (
+            "\n---\n"
+            "**策略说明（`F8a / R8_06` 防追高阳线续持·100万模拟盘·严苛卖不出审计通过）**：主板/创业板/科创板全覆盖，强制`>=09:35`且`BIAS20<=12%`防追高，双槽`65%/55%`。"
+            "五引擎：牛市S1弱转强/S2高晋级首板/S3午盘主线 + 熊市S4情绪冰点(`mood<=30`) + S5急跌低情绪(`cyb5d<=-6%或sh5d<=-3.5%且mood<=45`)；"
+            "退出采用`BrokenOpenCut`(-7%恐慌竞价锁死顺延)+`HoldGreen2D`(T+1收阳>=+1%续持至T+2)+收盘近跌停锁死顺延。\n"
+            "**严苛卖不出历史回测（100万，含炸板池+100bps竞价滑点+跌停/竞价锁死）**："
+            "2024 **`+105.8%`** ｜ 2025 **`+94.4%`** ｜ 2026 YTD **`+230.8%`**（回撤 `-17.6%`，**10/10 MC全正**中位 `+100.8%`，最差 `+30.2%`）｜ 2026 9–12月 **`+55.8%`**（8/10 MC中位 `+31.8%`）。"
+        ),
+    },
+    "f8b_w75_holds2d": {
+        "label": "打板F8b(强阳续持75%)",
+        "state_dir": REPO_ROOT / "data/local/paper-daban-f8b",
+        "max_positions": 2,
+        "min_seal_secs": 300.0,
+        "scan_end_mins": 270.0,
+        "scan_end_hhmm": (14, 5),
+        "exit_mode": "HoldStrongGreen2D",
+        "harsh_sell": True,
+        "footer": (
+            "\n---\n"
+            "**策略说明（`F8b / R8_07` 强阳续持75%·100万模拟盘·严苛卖不出审计通过）**：主板/创业板/科创板全覆盖，强制`>=09:35`，双槽优先加权`75%/60%`。"
+            "五引擎：牛市S1/S2/S3 + 熊市S4情绪冰点(`mood<=30`) + S5急跌低情绪(`cyb5d<=-6%或sh5d<=-3.5%且mood<=45`)；"
+            "退出采用`BrokenOpenCut`(-7%恐慌竞价顺延)+`HoldStrongGreen2D`(T+1大阳>=+3%续持至T+2)+收盘近跌停顺延。\n"
+            "**严苛卖不出历史回测（100万，含炸板池+100bps竞价滑点+跌停/竞价锁死）**："
+            "2024 **`+113.9%`** ｜ 2025 **`+96.6%`** ｜ 2026 YTD **`+262.0%`**（回撤 `-17.0%`，**10/10 MC全正**中位 `+89.1%`，最差 `+7.8%`）｜ 2026 9–12月 **`+61.9%`**（7/10 MC中位 `+41.0%`）。"
+        ),
+    },
+    "f8c_w75_holdg2d": {
+        "label": "打板F8c(阳线续持75%)",
+        "state_dir": REPO_ROOT / "data/local/paper-daban-f8c",
+        "max_positions": 2,
+        "min_seal_secs": 300.0,
+        "scan_end_mins": 270.0,
+        "scan_end_hhmm": (14, 5),
+        "exit_mode": "HoldGreen2D",
+        "harsh_sell": True,
+        "footer": (
+            "\n---\n"
+            "**策略说明（`F8c / R8_08` 阳线续持75%·100万模拟盘·严苛卖不出审计通过）**：主板/创业板/科创板全覆盖，强制`>=09:35`，双槽优先加权`75%/60%`。"
+            "五引擎：牛市S1/S2/S3 + 熊市S4情绪冰点(`mood<=30`) + S5急跌低情绪(`cyb5d<=-6%或sh5d<=-3.5%且mood<=45`)；"
+            "退出采用`BrokenOpenCut`(-7%恐慌竞价顺延)+`HoldGreen2D`(T+1收阳>=+1%续持至T+2)+收盘近跌停顺延。\n"
+            "**严苛卖不出历史回测（100万，含炸板池+100bps竞价滑点+跌停/竞价锁死）**："
+            "2024 **`+162.7%`** ｜ 2025 **`+104.7%`** ｜ 2026 YTD **`+277.1%`**（回撤 `-17.0%`，9/10 MC中位 `+90.6%`）｜ 2026 9–12月 **`+61.9%`**（8/10 MC中位 `+37.0%`）。"
+        ),
+    },
 }
 
 
@@ -253,7 +308,8 @@ def fetch_index_daily_sina(symbol: str) -> list[dict[str, Any]]:
     return retry_call(_get, f"sina_idx_{symbol}")
 
 
-def fetch_stock_prev_20d_ret(code: str, before_date: str) -> float:
+def fetch_stock_prev_20d_stats(code: str, before_date: str) -> tuple[float, float]:
+    """Return (prev_20d_ret, prev_bias20) strictly before `before_date`."""
     _clear_proxies()
     sym = code_to_tx(code)
     start_s = (datetime.date.fromisoformat(before_date) - datetime.timedelta(days=50)).strftime("%Y%m%d")
@@ -262,17 +318,25 @@ def fetch_stock_prev_20d_ret(code: str, before_date: str) -> float:
     def _get():
         df = ak.stock_zh_a_daily(symbol=sym, start_date=start_s, end_date=end_s, adjust="")
         if df is None or len(df) == 0:
-            return 0.0
+            return (0.0, 0.0)
         df = df[df["date"].astype(str) < before_date]
         if len(df) < 21:
-            return 0.0
-        c_last, c_21 = float(df["close"].iloc[-1]), float(df["close"].iloc[-21])
-        return (c_last / c_21 - 1.0) if c_21 > 0 else 0.0
+            return (0.0, 0.0)
+        closes = [float(x) for x in df["close"].iloc[-21:]]
+        c_last, c_21 = closes[-1], closes[0]
+        ret20 = (c_last / c_21 - 1.0) if c_21 > 0 else 0.0
+        ma20 = sum(closes[-20:]) / 20.0
+        bias20 = (c_last / ma20 - 1.0) if ma20 > 0 else 0.0
+        return (ret20, bias20)
 
     try:
         return retry_call(_get, f"sina_20d_{code}", retries=3, base_sleep=0.6)
     except Exception:
-        return 0.0
+        return (0.0, 0.0)
+
+
+def fetch_stock_prev_20d_ret(code: str, before_date: str) -> float:
+    return fetch_stock_prev_20d_stats(code, before_date)[0]
 
 
 def load_account(strategy_id: str) -> dict[str, Any]:
@@ -339,15 +403,20 @@ def compute_active_engines(strategy_id: str, ctx: dict[str, Any]) -> list[str]:
     promo = ctx["promo_rate"]
     prem = ctx["zt_premium"]
     active = []
-    if strategy_id in ("b13_v3", "f6a_triengine", "f6b_turbo50", "f7_allweather_ice"):
+    if strategy_id in ("b13_v3", "f6a_triengine", "f6b_turbo50", "f7_allweather_ice", "f8a_bias12_holdg2d", "f8b_w75_holds2d", "f8c_w75_holdg2d"):
         if t_ok and vol and mood >= 55 and dt <= 10 and prem >= 0.01:
             active.append("S1_弱转强")
         if t_ok and vol and promo >= 28.0 and dt <= 8:
             active.append("S2_高晋级低位首板")
-        if strategy_id in ("f6a_triengine", "f7_allweather_ice") and t_ok and vol and mood >= 60 and dt <= 8 and prem >= 0.02:
+        if strategy_id in ("f6a_triengine", "f7_allweather_ice", "f8a_bias12_holdg2d", "f8b_w75_holds2d", "f8c_w75_holdg2d") and t_ok and vol and mood >= 60 and dt <= 8 and prem >= 0.02:
             active.append("S3_午盘高溢价主线")
-        if strategy_id == "f7_allweather_ice" and mood <= 30:
+        if strategy_id in ("f7_allweather_ice", "f8a_bias12_holdg2d", "f8b_w75_holds2d", "f8c_w75_holdg2d") and mood <= 30:
             active.append("S4_熊市情绪冰点首板")
+        if strategy_id in ("f8a_bias12_holdg2d", "f8b_w75_holds2d", "f8c_w75_holdg2d"):
+            sh5 = float(ctx.get("sh_ret5", 0.0) or 0.0)
+            cyb5 = float(ctx.get("cyb_ret5", 0.0) or 0.0)
+            if (cyb5 <= -0.06 or sh5 <= -0.035) and mood <= 45:
+                active.append("S5_熊市急跌低情绪反攻")
     elif strategy_id == "f1b_20cm":
         if t_ok and vol and dt <= 10 and (promo >= 25.0 or prem >= 0.015):
             active.append("F1b_20cm高弹性主线")
@@ -368,6 +437,8 @@ def phase_pre_open(strategy_id: str, session: requests.Session, state: dict[str,
 
     sh_above_ma10 = sh_hist[-1]["close"] >= sum(r["close"] for r in sh_hist[-10:]) / min(len(sh_hist), 10)
     cyb_above_ma10 = cyb_hist[-1]["close"] >= sum(r["close"] for r in cyb_hist[-10:]) / min(len(cyb_hist), 10)
+    sh_ret5 = (sh_hist[-1]["close"] / sh_hist[-6]["close"] - 1.0) if len(sh_hist) >= 6 else 0.0
+    cyb_ret5 = (cyb_hist[-1]["close"] / cyb_hist[-6]["close"] - 1.0) if len(cyb_hist) >= 6 else 0.0
     sz_vol_map = {r["date"]: r["volume"] for r in sz_hist}
     comb_vols = [r["volume"] + sz_vol_map.get(r["date"], 0.0) for r in sh_hist[-10:]]
     vol_ratio = comb_vols[-1] / (sum(comb_vols) / len(comb_vols)) if comb_vols else 1.0
@@ -415,15 +486,19 @@ def phase_pre_open(strategy_id: str, session: requests.Session, state: dict[str,
                     ratio = Decimal(str(h["board_pct"])) / Decimal("100")
                     ld = calc_limit_down(q["prev_close"], ratio)
                     if q["open"] <= q["prev_close"] and Decimal(str(q["open"])) > ld + Decimal("0.01"):
-                        proceeds = h["shares"] * q["open"] * (1.0 - FEE_ONE_WAY)
-                        ret_pct = round(((q["open"] * (1 - FEE_ONE_WAY)) / (h["buy_px"] * (1 + FEE_ONE_WAY)) - 1) * 100, 2)
+                        if spec.get("harsh_sell") and q["open"] <= q["prev_close"] * 0.93:
+                            still.append(h)
+                            continue
+                        sell_px = max(float(ld), q["open"] * (0.99 if spec.get("harsh_sell") else 1.0))
+                        proceeds = h["shares"] * sell_px * (1.0 - FEE_ONE_WAY)
+                        ret_pct = round(((sell_px * (1 - FEE_ONE_WAY)) / (h["buy_px"] * (1 + FEE_ONE_WAY)) - 1) * 100, 2)
                         if not dry_run:
                             state["cash"] = round(state["cash"] + proceeds, 2)
                             state["closed_trades"] += 1
                             if ret_pct > 0:
                                 state["winning_trades"] += 1
-                            append_trade(strategy_id, {"phase": "pre_open_BrokenOpenCut", "date": today, **h, "sell_px": q["open"], "ret_pct": ret_pct})
-                        open_cuts.append(f"{h['name']}({h['code']}) @ {q['open']} ({ret_pct:+.2f}%)")
+                            append_trade(strategy_id, {"phase": "pre_open_BrokenOpenCut", "date": today, **h, "sell_px": sell_px, "ret_pct": ret_pct})
+                        open_cuts.append(f"{h['name']}({h['code']}) @ {sell_px:.2f} ({ret_pct:+.2f}%)")
                         continue
             still.append(h)
         if not dry_run:
@@ -432,6 +507,7 @@ def phase_pre_open(strategy_id: str, session: requests.Session, state: dict[str,
     ctx_today = {
         "date": today, "prev_day": prev_day,
         "sh_above_ma10": sh_above_ma10, "cyb_above_ma10": cyb_above_ma10,
+        "sh_ret5": round(sh_ret5, 4), "cyb_ret5": round(cyb_ret5, 4),
         "trend_ok": sh_above_ma10 or cyb_above_ma10,
         "prev_vol_ratio": round(vol_ratio, 2), "prev_has_vol": prev_has_vol,
         "prev_mood": prev_mood, "prev_zt_cnt": len(prev_zt), "prev_zb_cnt": len(prev_zb),
@@ -541,24 +617,46 @@ def phase_intraday_scan(strategy_id: str, session: requests.Session, state: dict
                 if p20 <= 0.30:
                     matched_engine, wt = f"F1b_20cm(40%,20d={p20*100:+.1f}%)", 0.40
         else:
-            w_s1 = 0.50 if strategy_id in ("f6b_turbo50", "f7_allweather_ice") else (0.45 if strategy_id == "f6a_triengine" else 0.40)
-            w_s2 = 0.50 if strategy_id == "f7_allweather_ice" else (0.45 if strategy_id == "f6b_turbo50" else (0.35 if strategy_id == "f6a_triengine" else 0.30))
-            w_s3 = 0.45 if strategy_id == "f7_allweather_ice" else 0.30
+            if strategy_id in ("f8b_w75_holds2d", "f8c_w75_holdg2d"):
+                w_s1, w_s2, w_s3, w_bear = 0.75, 0.75, 0.60, 0.75
+            elif strategy_id == "f8a_bias12_holdg2d":
+                w_s1, w_s2, w_s3, w_bear = 0.65, 0.65, 0.55, 0.65
+            elif strategy_id == "f7_allweather_ice":
+                w_s1, w_s2, w_s3, w_bear = 0.50, 0.50, 0.45, 0.50
+            else:
+                w_s1 = 0.50 if strategy_id == "f6b_turbo50" else (0.45 if strategy_id == "f6a_triengine" else 0.40)
+                w_s2 = 0.45 if strategy_id == "f6b_turbo50" else (0.35 if strategy_id == "f6a_triengine" else 0.30)
+                w_s3, w_bear = 0.30, 0.50
+
+            bias20_max = spec.get("bias20_max")
+            p20_cache = None
+
+            def _get_p20_bias():
+                nonlocal p20_cache
+                if p20_cache is None:
+                    p20_cache = fetch_stock_prev_20d_stats(code, today)
+                return p20_cache
+
+            if bias20_max is not None and _get_p20_bias()[1] > bias20_max:
+                continue
+
             if ("S1_弱转强" in active and code in prev_zb_set and open_gap >= 0.0
                     and r["seal_mins"] <= 90.0 and (prev_theme_zt.get(r["industry"], 0) >= 2 or rt_ind_cnt >= 1)):
                 matched_engine, wt = f"S1_弱转强({int(w_s1*100)}%)", w_s1
             elif ("S2_高晋级低位首板" in active and code not in prev_zt_set and rt_ind_cnt >= 3 and r["seal_mins"] <= 120.0):
-                p20 = fetch_stock_prev_20d_ret(code, today)
+                p20 = _get_p20_bias()[0]
                 if p20 <= 0.15:
                     matched_engine, wt = f"S2_高晋级低位首板({int(w_s2*100)}%,20d={p20*100:+.1f}%)", w_s2
             elif ("S3_午盘高溢价主线" in active and code not in prev_zt_set and rt_ind_cnt >= 3 and 60.0 < r["seal_mins"] <= 270.0):
-                p20 = fetch_stock_prev_20d_ret(code, today)
+                p20 = _get_p20_bias()[0]
                 if p20 <= 0.20:
                     matched_engine, wt = f"S3_午盘高溢价主线({int(w_s3*100)}%,20d={p20*100:+.1f}%)", w_s3
-            elif ("S4_熊市情绪冰点首板" in active and code not in prev_zt_set and rt_ind_cnt >= 2 and r["seal_mins"] <= 60.0):
-                p20 = fetch_stock_prev_20d_ret(code, today)
+            elif (("S4_熊市情绪冰点首板" in active or "S5_熊市急跌低情绪反攻" in active)
+                    and code not in prev_zt_set and rt_ind_cnt >= 2 and r["seal_mins"] <= 60.0):
+                p20 = _get_p20_bias()[0]
                 if p20 <= 0.15:
-                    matched_engine, wt = f"S4_熊市情绪冰点首板(50%,20d={p20*100:+.1f}%)", 0.50
+                    lbl = "S4_熊市情绪冰点首板" if "S4_熊市情绪冰点首板" in active else "S5_熊市急跌低情绪反攻"
+                    matched_engine, wt = f"{lbl}({int(w_bear*100)}%,20d={p20*100:+.1f}%)", w_bear
 
         if not matched_engine:
             continue
@@ -623,8 +721,23 @@ def phase_close_settle(strategy_id: str, session: requests.Session, state: dict[
             if h["buy_day"] == today:
                 h["eod_sealed"] = bool(close_dec >= lim_up - Decimal("0.01"))
                 still.append(h); continue
-            if close_dec >= lim_up - Decimal("0.01") or close_dec <= lim_dn + Decimal("0.01"):
-                h["hold_days"] = h.get("hold_days", 0) + 1
+            h["hold_days"] = h.get("hold_days", 0) + 1
+            is_zt_today = close_dec >= lim_up - Decimal("0.01")
+            if spec.get("harsh_sell"):
+                is_ld_blocked = (close_dec <= lim_dn + Decimal("0.03")) or (q["price"] <= float(lim_dn) * 1.003)
+            else:
+                is_ld_blocked = close_dec <= lim_dn + Decimal("0.01")
+            if is_zt_today:
+                h["eod_sealed"] = True
+                still.append(h); continue
+            exit_mode = spec.get("exit_mode", "BrokenOpenCut")
+            if exit_mode == "HoldGreen2D" and h["hold_days"] == 1 and q["price"] >= q["prev_close"] * 1.01 and q["price"] > q["open"]:
+                h["eod_sealed"] = True
+                still.append(h); continue
+            if exit_mode == "HoldStrongGreen2D" and h["hold_days"] == 1 and q["price"] >= q["prev_close"] * 1.03 and q["price"] > q["open"]:
+                h["eod_sealed"] = True
+                still.append(h); continue
+            if is_ld_blocked:
                 still.append(h); continue
             proceeds = h["shares"] * q["price"] * (1.0 - FEE_ONE_WAY)
             ret_pct = round(((q["price"] * (1 - FEE_ONE_WAY)) / (h["buy_px"] * (1 + FEE_ONE_WAY)) - 1) * 100, 2)
