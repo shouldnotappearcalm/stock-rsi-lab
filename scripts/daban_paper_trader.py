@@ -397,6 +397,50 @@ def send_dingtalk(strategy_id: str, title: str, markdown_body: str, dry_run: boo
     return json.loads(res.stdout)
 
 
+def split_concepts_live(raw: str) -> list[str]:
+    out = []
+    for part in str(raw or "").replace(",", "、").replace("+", "、").split("、"):
+        p = part.strip()
+        if p and p != "无":
+            out.append(p)
+    return out
+
+
+def load_kpl_concept_cache() -> dict[str, set[str]]:
+    """Build stock -> multi-concept set from local KPL history (causal baseline for live scan)."""
+    p = REPO_ROOT / "data/local/daban-research-2024-2026/kpl_daily.json"
+    out: dict[str, set[str]] = defaultdict(set)
+    if not p.exists():
+        return out
+    try:
+        kpl = json.loads(p.read_text(encoding="utf-8"))
+        # Use most recent 180 trading days to stay fresh and fast
+        for d in sorted(kpl.keys())[-180:]:
+            day_obj = kpl[d]
+            for k in ("zt", "zb"):
+                for r in day_obj.get(k, []):
+                    if len(r) >= 7 and r[0]:
+                        for c in split_concepts_live(r[6]):
+                            out[str(r[0]).zfill(6)].add(c)
+    except Exception:
+        pass
+    return out
+
+
+def compute_rt_theme_cnt(union_rows: list[dict[str, Any]], idx_u: int) -> int:
+    """Strictly causal multi-concept resonance count (matches src/stock_rsi/daban.py)."""
+    cur = union_rows[idx_u]
+    concepts = cur.get("concepts") or set()
+    if not concepts:
+        return 0
+    best = 0
+    for c in concepts:
+        cnt = sum(1 for p in union_rows[:idx_u] if p["seal_mins"] < cur["seal_mins"] and c in (p.get("concepts") or set()))
+        if cnt > best:
+            best = cnt
+    return best
+
+
 def hhmmss_to_seal_mins(s: str) -> float:
     s = str(s or "").strip().zfill(6)
     if len(s) != 6 or not s.isdigit():
@@ -475,12 +519,19 @@ def phase_pre_open(strategy_id: str, session: requests.Session, state: dict[str,
         zt_prem = 0.015 if prev_mood >= 55 else 0.0
 
     prev_theme_zt: dict[str, int] = defaultdict(int)
+    prev_stock_concepts: dict[str, list[str]] = {}
+    for r in prev_zt + prev_zb:
+        c_code = str(r[0]).zfill(6)
+        cs = split_concepts_live(r[11] if len(r) > 11 else "")
+        sec = str(r[16] or "").strip() if len(r) > 16 else ""
+        if sec and sec != "无" and sec not in cs:
+            cs.append(sec)
+        if cs:
+            prev_stock_concepts[c_code] = cs
     for r in prev_zt:
-        for th in str(r[11] or "").split("、"):
-            th = th.strip()
-            if th and th != "无":
-                prev_theme_zt[th] += 1
-        sec = str(r[16] or "").strip()
+        for th in split_concepts_live(r[11] if len(r) > 11 else ""):
+            prev_theme_zt[th] += 1
+        sec = str(r[16] or "").strip() if len(r) > 16 else ""
         if sec and sec != "无":
             prev_theme_zt[sec] += 1
 
@@ -529,6 +580,7 @@ def phase_pre_open(strategy_id: str, session: requests.Session, state: dict[str,
         "prev_dt_cnt": len(prev_dt), "promo_rate": promo_rate, "zt_premium": round(zt_prem, 4),
         "prev_zt_codes": sorted(prev_zt_codes), "prev_zb_codes": sorted(prev_zb_codes),
         "prev_theme_zt": dict(prev_theme_zt),
+        "prev_stock_concepts": prev_stock_concepts,
     }
     active_engines = compute_active_engines(strategy_id, ctx_today)
     ctx_today["active_engines"] = active_engines
@@ -578,6 +630,20 @@ def phase_intraday_scan(strategy_id: str, session: requests.Session, state: dict
     df_zt = retry_call(lambda: ak.stock_zt_pool_em(date=d_compact), "em_live_zt")
     df_zb = retry_call(lambda: ak.stock_zt_pool_zbgc_em(date=d_compact), "em_live_zb")
 
+    # Build multi-concept map: KPL today (if available) + yesterday KPL + rolling KPL cache + Eastmoney industry
+    kpl_concepts = load_kpl_concept_cache()
+    for c_code, cs in (ctx.get("prev_stock_concepts") or {}).items():
+        kpl_concepts[c_code].update(cs)
+    try:
+        for pid in (1, 2):
+            for kr in fetch_kpl_his_pool(session, today, pid):
+                if len(kr) > 11 and str(kr[0]).isdigit():
+                    c_code = str(kr[0]).zfill(6)
+                    for th in split_concepts_live(kr[11]):
+                        kpl_concepts[c_code].add(th)
+    except Exception:
+        pass
+
     union_rows, seen_codes = [], set()
     for is_sealed_now, df in ((True, df_zt), (False, df_zb)):
         if df is None or len(df) == 0:
@@ -588,10 +654,14 @@ def phase_intraday_scan(strategy_id: str, session: requests.Session, state: dict
                 continue
             seen_codes.add(code)
             seal_hhmmss = str(getattr(r, "首次封板时间", "")).zfill(6)
+            ind = str(getattr(r, "所属行业", "")).strip()
+            cset = set(kpl_concepts.get(code, set()))
+            if ind and ind != "无":
+                cset.add(ind)
             union_rows.append({
                 "code": code, "name": str(getattr(r, "名称", "")),
                 "seal_hhmmss": seal_hhmmss, "seal_mins": hhmmss_to_seal_mins(seal_hhmmss),
-                "industry": str(getattr(r, "所属行业", "")).strip(), "is_sealed_now": is_sealed_now,
+                "industry": ind, "concepts": cset, "is_sealed_now": is_sealed_now,
             })
 
     union_rows.sort(key=lambda x: (x["seal_mins"], x["code"]))
@@ -628,7 +698,8 @@ def phase_intraday_scan(strategy_id: str, session: requests.Session, state: dict
         if Decimal(str(q["open"])) >= lim_up - Decimal("0.01"):
             continue
         open_gap = q["open"] / q["prev_close"] - 1.0
-        rt_ind_cnt = sum(1 for p in union_rows[:idx_u] if p["seal_mins"] < r["seal_mins"] and p["industry"] == r["industry"] and r["industry"])
+        rt_ind_cnt = compute_rt_theme_cnt(union_rows, idx_u)
+        prev_th_max = max((prev_theme_zt.get(c, 0) for c in (r.get("concepts") or set())), default=0)
 
         matched_engine, wt = None, 0.0
         if strategy_id == "f1b_20cm":
@@ -663,7 +734,7 @@ def phase_intraday_scan(strategy_id: str, session: requests.Session, state: dict
                 continue
 
             if ("S1_弱转强" in active and code in prev_zb_set and open_gap >= 0.0
-                    and r["seal_mins"] <= 90.0 and (prev_theme_zt.get(r["industry"], 0) >= 2 or rt_ind_cnt >= 1)):
+                    and r["seal_mins"] <= 90.0 and (prev_th_max >= 2 or rt_ind_cnt >= 1)):
                 matched_engine, wt = f"S1_弱转强({int(w_s1*100)}%)", w_s1
             elif (gap_ok and "S2_高晋级低位首板" in active and code not in prev_zt_set and rt_ind_cnt >= 3 and r["seal_mins"] <= 120.0):
                 p20 = _get_p20_bias()[0]
