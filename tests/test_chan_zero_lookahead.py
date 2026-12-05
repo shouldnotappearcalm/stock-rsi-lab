@@ -11,7 +11,7 @@ import json
 import math
 import unittest
 
-from stock_rsi.chan import OnlineChanEngine
+from stock_rsi.chan import OnlineChanEngine, OnlineWeeklyAggregator
 
 
 def _make_rich_fixture() -> list[dict]:
@@ -155,6 +155,28 @@ class TestChanZeroLookahead(unittest.TestCase):
                 p5.append({"date": f"2025-04-{k:02d}", "open": bars[t]["close"], "close": bars[t]["close"], "high": bars[t]["close"], "low": bars[t]["close"], "volume": 0.0})
             h5, _ = _snapshot_at(p5, t)
             self.assertEqual(base_hash, h5, f"P5 suspended future leak at t={t}")
+
+        self.assertGreater(total_signals_seen, 0, "Fixture must fire at least one Chan signal")
+
+    def test_online_weekly_aggregator_zero_lookahead(self):
+        agg = OnlineWeeklyAggregator()
+        # Week 1: 2024-01-02 (Tue) .. 2024-01-05 (Fri) -> nothing emitted until Week 2 starts!
+        w_days = [
+            {"date": "2024-01-02", "open": 10.0, "high": 10.5, "low": 9.8, "close": 10.2, "volume": 1000.0},
+            {"date": "2024-01-03", "open": 10.2, "high": 11.0, "low": 10.1, "close": 10.8, "volume": 1200.0},
+            {"date": "2024-01-05", "open": 10.8, "high": 10.9, "low": 10.4, "close": 10.6, "volume": 900.0},
+        ]
+        for b in w_days:
+            self.assertIsNone(agg.step(b))
+        # Week 2 Monday arrives -> Week 1 finalized bar emitted!
+        w1 = agg.step({"date": "2024-01-08", "open": 10.7, "high": 12.0, "low": 10.7, "close": 11.8, "volume": 2000.0})
+        self.assertIsNotNone(w1)
+        self.assertEqual(w1["date"], "2024-01-05")
+        self.assertEqual(w1["open"], 10.0)
+        self.assertEqual(w1["high"], 11.0)
+        self.assertEqual(w1["low"], 9.8)
+        self.assertEqual(w1["close"], 10.6)
+        self.assertEqual(w1["volume"], 3100.0)
 
     def test_ca_jump_hard_resets_chan_state(self):
         bars = _make_rich_fixture()

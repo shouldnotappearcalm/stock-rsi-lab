@@ -1,20 +1,29 @@
 """
-Strictly Causal Online Chan Theory (缠论) Engine for A-Share Daily Swing Research.
+Strictly Causal Online Orthodox Chan Theory (正宗缠论 v2) Engine for A-Share Research.
 
 Zero-Lookahead ("不开天眼") Guarantees:
 1. Online K-Bar Inclusion Merging (包含处理): strictly left-to-right `0..t`, using only
    `prev.direction`. Once `merged[k]` is created, `merged[k-1]` is permanently frozen.
 2. Causal Fractals (顶/底分型): confirmed ONLY at raw bar `t` when `merged[k]` is first
-   appended (`confirm_raw_idx = t >= pivot_raw_idx + 2`, `earliest_exec_raw_idx = t + 1`).
+   appended (`confirm_raw_idx = t >= pivot_raw_idx + 1`, `earliest_exec_raw_idx = t + 1`).
 3. Immutable `locked_strokes` + frontier `active_stroke` (笔): opposite-direction stroke
    requires `f.pivot_m_idx - prev_end.pivot_m_idx >= 4` and strict extreme clearance.
 4. Causal Zhongshu (中枢 [ZD, ZG]): built strictly from 3 consecutive `locked_strokes`
    with `ZD < ZG`, stamped with `confirm_raw_idx = S_{i+2}.lock_raw_idx`.
-5. Causal Online MACD (12, 26, 9) & 1B / 2B / 3B Signals: computed purely from `0..t`;
-   hard-resets on unadjusted corporate-action jumps (`is_ca_jump`).
+5. Complete Orthodox Buy & Sell Loop (完整买卖点闭环):
+   - `1B_TREND`: True Double-Zhongshu downtrend divergence (`a + A + b + B + c`, ZS_B.zg < ZS_A.zd).
+   - `1B`: Single-Zhongshu consolidation breakdown divergence (盘整背驰一买).
+   - `2B`: Higher-low bottom fractal after locked up-stroke.
+   - `3B`: Breakout above Zhongshu `ZG` + pullback bottom strictly above `ZG`.
+   - `1S`: Top divergence above Zhongshu `ZG`.
+   - `2S`: Lower-high top fractal after locked down-stroke (二卖).
+   - `3S`: Breakdown below Zhongshu `ZD` + bounce top strictly below `ZD` (三卖).
+6. Causal Online Weekly Aggregator (`OnlineWeeklyAggregator`): emits completed weekly bars
+   strictly when a new ISO week begins (zero future peeking into incomplete weeks!).
 """
 from __future__ import annotations
 
+import datetime
 from dataclasses import dataclass
 from typing import Any
 
@@ -64,21 +73,69 @@ class Zhongshu:
 
 @dataclass(frozen=True)
 class ChanSignal:
-    kind: str  # "1B", "2B", "3B", "1S", "2S", "3S"
+    kind: str  # "1B_TREND", "1B", "2B", "3B", "1S", "2S", "3S"
     confirm_raw_idx: int
     earliest_exec_raw_idx: int
     pivot_raw_idx: int
     pivot_price: float
-    stop_price: float  # canonical structural invalidation level (fractal low or ZG/ZD)
-    strong_fractal: bool  # raw bar close[t] > high[t-2] (for BUY) or close[t] < low[t-2] (for SELL)
+    stop_price: float  # canonical structural invalidation level (fractal low/high or ZG/ZD)
+    strong_fractal: bool  # raw bar close[t] > high[t-2] (BUY) or close[t] < low[t-2] (SELL)
     vol_ratio_pullback: float  # pullback stroke avg vol / prior stroke avg vol (causal <= t)
     dif: float
     hist: float
     hist_rising: bool
 
 
+class OnlineWeeklyAggregator:
+    """
+    Strictly causal daily -> weekly bar aggregator.
+    Emits a finalized weekly bar ONLY when the ISO calendar week advances (so the prior
+    week is 100% closed and immutable — zero peeking into the rest of the current week!).
+    """
+
+    def __init__(self) -> None:
+        self._cur_week: tuple[int, int] | None = None
+        self._buf: dict[str, Any] | None = None
+
+    def step(self, bar: dict[str, Any]) -> dict[str, Any] | None:
+        if bar.get("is_bad", False) or bar.get("volume", 0) <= 0:
+            return None
+        dt_str = str(bar.get("date", ""))
+        if len(dt_str) < 10:
+            return None
+        d = datetime.date.fromisoformat(dt_str[:10])
+        iso = d.isocalendar()
+        wk = (iso[0], iso[1])
+
+        emitted: dict[str, Any] | None = None
+        if self._cur_week is not None and wk != self._cur_week and self._buf is not None:
+            emitted = dict(self._buf)
+            self._buf = None
+
+        if self._buf is None:
+            self._cur_week = wk
+            self._buf = {
+                "date": dt_str,
+                "open": float(bar["open"]),
+                "close": float(bar["close"]),
+                "high": float(bar["high"]),
+                "low": float(bar["low"]),
+                "volume": float(bar["volume"]),
+                "is_ca_jump": bool(bar.get("is_ca_jump", False)),
+            }
+        else:
+            self._buf["date"] = dt_str
+            self._buf["close"] = float(bar["close"])
+            self._buf["high"] = max(self._buf["high"], float(bar["high"]))
+            self._buf["low"] = min(self._buf["low"], float(bar["low"]))
+            self._buf["volume"] += float(bar["volume"])
+            self._buf["is_ca_jump"] = self._buf["is_ca_jump"] or bool(bar.get("is_ca_jump", False))
+
+        return emitted
+
+
 class OnlineChanEngine:
-    """Bar-by-bar strictly causal Chan Theory state machine."""
+    """Bar-by-bar strictly causal Orthodox Chan Theory state machine."""
 
     def __init__(self, min_bars_after_reset: int = 60) -> None:
         self.min_bars_after_reset = min_bars_after_reset
@@ -142,7 +199,6 @@ class OnlineChanEngine:
         last_idx = n - 1
         last_s = self.locked_strokes[last_idx]
 
-        # Try extending existing open Zhongshu first
         if self.zhongshus and not self.zhongshus[-1].closed:
             zs = self.zhongshus[-1]
             if last_idx > zs.end_stroke_idx:
@@ -151,7 +207,6 @@ class OnlineChanEngine:
                 else:
                     zs.closed = True
 
-        # Check if latest 3 locked strokes form a new Zhongshu (non-overlapping with prior ZS)
         if n >= 3:
             start_i = n - 3
             can_start = (not self.zhongshus) or (
@@ -193,23 +248,13 @@ class OnlineChanEngine:
         return False
 
     def step(self, bar: dict[str, Any]) -> dict[str, Any]:
-        """
-        Process one new daily bar `bar` strictly online.
-        Returns a strictly causal snapshot dict at `raw_idx = t` containing:
-          - `raw_idx`, `date`, `valid_bars_since_reset`
-          - `new_fractal`: Fractal | None confirmed on bar `t`
-          - `signals`: list[ChanSignal] confirmed on bar `t` (earliest_exec_raw_idx = t + 1)
-          - `dif`, `dea`, `hist`, `hist_rising`
-          - `active_zs`: tuple[float, float] | None  (ZD, ZG of latest Zhongshu)
-        """
-        # Hard-reset on unadjusted corporate-action jump so ex-div never creates fake Chan pivots
+        """Process one new bar strictly online; returns strictly causal state snapshot at `t`."""
         if bar.get("is_ca_jump", False):
             self._reset_state()
 
         t = len(self.raw_bars)
         self.raw_bars.append(bar)
 
-        # Skip suspended or invalid OHLC bars before inclusion & MACD
         bad = (
             bar.get("is_bad", False)
             or bar.get("volume", 0) <= 0
@@ -226,6 +271,7 @@ class OnlineChanEngine:
                 "date": bar.get("date", ""),
                 "valid_bars_since_reset": self.valid_bars_since_reset,
                 "new_fractal": None,
+                "last_fractal_kind": self.confirmed_fractals[-1].kind if self.confirmed_fractals else None,
                 "signals": [],
                 "dif": self.dif_series[-1] or 0.0,
                 "dea": self.dea_series[-1] or 0.0,
@@ -284,7 +330,7 @@ class OnlineChanEngine:
                     prev.low = min(prev.low, low_px)
                 prev.end_raw_idx = t
 
-        # 3. Causal Fractal Confirmation (ONLY when a new merged bar k is just created)
+        # 3. Causal Fractal Confirmation
         new_fractal: Fractal | None = None
         if created_new_merged and len(self.merged) >= 3:
             k = len(self.merged) - 1
@@ -300,7 +346,7 @@ class OnlineChanEngine:
                     confirm_raw_idx=t, high=m1.high, low=m1.low, pivot_price=m1.low,
                 )
 
-        # 4. Stroke & Zhongshu Transition + Signal Emission
+        # 4. Stroke & Zhongshu Transition
         signals: list[ChanSignal] = []
         stroke_updated = False
 
@@ -327,7 +373,6 @@ class OnlineChanEngine:
             else:
                 cur = self.active_stroke
                 if new_fractal.kind == cur.end.kind:
-                    # Same-direction extension
                     if (new_fractal.kind == "BOTTOM" and new_fractal.low < cur.end.low) or (
                         new_fractal.kind == "TOP" and new_fractal.high > cur.end.high
                     ):
@@ -339,7 +384,6 @@ class OnlineChanEngine:
                         )
                         stroke_updated = True
                 else:
-                    # Opposite-direction stroke confirmation -> lock previous active_stroke!
                     if self._try_confirm_opposite_stroke(cur.end, new_fractal, t):
                         locked = Stroke(
                             direction=cur.direction, start=cur.start, end=cur.end,
@@ -357,10 +401,9 @@ class OnlineChanEngine:
                         )
                         stroke_updated = True
 
-        # 5. Emit Strictly Causal 1B / 2B / 3B / 1S / 2S / 3S Signals on Bar t
+        # 5. Emit Strictly Causal 1B_TREND / 1B / 2B / 3B / 1S / 2S / 3S Signals on Bar t
         if stroke_updated and self.active_stroke is not None and self.valid_bars_since_reset >= self.min_bars_after_reset:
             act = self.active_stroke
-            # Raw bar strong-fractal check (strictly <= t)
             raw_t2 = self.raw_bars[t - 2] if t >= 2 else bar
             strong_buy_f = close_px > float(raw_t2["high"])
             strong_sell_f = close_px < float(raw_t2["low"])
@@ -370,9 +413,8 @@ class OnlineChanEngine:
             cur_vol = self._stroke_avg_vol(act)
             vol_ratio_pb = (cur_vol / prior_vol) if prior_vol > 0 else 1.0
 
-            if act.direction == -1:  # Down-stroke just confirmed/extended at BOTTOM fractal on bar t
+            if act.direction == -1:  # Down-stroke just confirmed/extended at BOTTOM fractal
                 f_bot = act.end
-                # 1B: Breakdown below Zhongshu ZD + MACD bottom divergence vs prior down-stroke
                 if self.zhongshus:
                     zs = self.zhongshus[-1]
                     prior_downs = [s for s in self.locked_strokes if s.direction == -1]
@@ -382,6 +424,18 @@ class OnlineChanEngine:
                             neg_cur, _, min_dif_cur, _ = self._stroke_macd_stats(act)
                             neg_prev, _, min_dif_prev, _ = self._stroke_macd_stats(s_prev_down)
                             if neg_prev > 0 and neg_cur < neg_prev and min_dif_cur > min_dif_prev:
+                                # Check if TRUE Double-Zhongshu Downtrend (a + A + b + B + c: ZS_B.zg < ZS_A.zd)
+                                is_2hub_trend = (
+                                    len(self.zhongshus) >= 2
+                                    and self.zhongshus[-1].zg < self.zhongshus[-2].zd
+                                )
+                                if is_2hub_trend:
+                                    signals.append(ChanSignal(
+                                        kind="1B_TREND", confirm_raw_idx=t, earliest_exec_raw_idx=t + 1,
+                                        pivot_raw_idx=f_bot.pivot_raw_idx, pivot_price=f_bot.low,
+                                        stop_price=f_bot.low, strong_fractal=strong_buy_f,
+                                        vol_ratio_pullback=vol_ratio_pb, dif=dif, hist=hist, hist_rising=hist_rising,
+                                    ))
                                 signals.append(ChanSignal(
                                     kind="1B", confirm_raw_idx=t, earliest_exec_raw_idx=t + 1,
                                     pivot_raw_idx=f_bot.pivot_raw_idx, pivot_price=f_bot.low,
@@ -389,11 +443,9 @@ class OnlineChanEngine:
                                     vol_ratio_pullback=vol_ratio_pb, dif=dif, hist=hist, hist_rising=hist_rising,
                                 ))
 
-                # 2B: Higher-low pullback after a prior locked up-stroke (S_up: f1 -> f_top)
                 if len(self.locked_strokes) >= 2 and self.locked_strokes[-1].direction == 1:
                     s_up = self.locked_strokes[-1]
-                    f1_low = s_up.start.low
-                    if f_bot.low > f1_low:
+                    if f_bot.low > s_up.start.low:
                         signals.append(ChanSignal(
                             kind="2B", confirm_raw_idx=t, earliest_exec_raw_idx=t + 1,
                             pivot_raw_idx=f_bot.pivot_raw_idx, pivot_price=f_bot.low,
@@ -401,7 +453,6 @@ class OnlineChanEngine:
                             vol_ratio_pullback=vol_ratio_pb, dif=dif, hist=hist, hist_rising=hist_rising,
                         ))
 
-                # 3B: Breakout above Zhongshu ZG followed by pullback staying strictly above ZG
                 if self.zhongshus and self.locked_strokes and self.locked_strokes[-1].direction == 1:
                     zs = self.zhongshus[-1]
                     s_break = self.locked_strokes[-1]
@@ -413,7 +464,7 @@ class OnlineChanEngine:
                             vol_ratio_pullback=vol_ratio_pb, dif=dif, hist=hist, hist_rising=hist_rising,
                         ))
 
-            elif act.direction == 1:  # Up-stroke just confirmed/extended at TOP fractal on bar t
+            elif act.direction == 1:  # Up-stroke just confirmed/extended at TOP fractal
                 f_top = act.end
                 # 1S: Breakout above Zhongshu ZG with MACD top divergence
                 if self.zhongshus:
@@ -432,11 +483,35 @@ class OnlineChanEngine:
                                     vol_ratio_pullback=vol_ratio_pb, dif=dif, hist=hist, hist_rising=hist_rising,
                                 ))
 
+                # 2S: Lower-high top fractal after locked down-stroke (二卖)
+                if len(self.locked_strokes) >= 2 and self.locked_strokes[-1].direction == -1:
+                    s_dn = self.locked_strokes[-1]
+                    if f_top.high < s_dn.start.high:
+                        signals.append(ChanSignal(
+                            kind="2S", confirm_raw_idx=t, earliest_exec_raw_idx=t + 1,
+                            pivot_raw_idx=f_top.pivot_raw_idx, pivot_price=f_top.high,
+                            stop_price=f_top.high, strong_fractal=strong_sell_f,
+                            vol_ratio_pullback=vol_ratio_pb, dif=dif, hist=hist, hist_rising=hist_rising,
+                        ))
+
+                # 3S: Breakdown below Zhongshu ZD followed by bounce staying strictly below ZD (三卖)
+                if self.zhongshus and self.locked_strokes and self.locked_strokes[-1].direction == -1:
+                    zs = self.zhongshus[-1]
+                    s_bd = self.locked_strokes[-1]
+                    if zs.confirm_raw_idx < t and s_bd.high >= zs.zd and s_bd.low < zs.zd and f_top.high < zs.zd:
+                        signals.append(ChanSignal(
+                            kind="3S", confirm_raw_idx=t, earliest_exec_raw_idx=t + 1,
+                            pivot_raw_idx=f_top.pivot_raw_idx, pivot_price=f_top.high,
+                            stop_price=zs.zd, strong_fractal=strong_sell_f,
+                            vol_ratio_pullback=vol_ratio_pb, dif=dif, hist=hist, hist_rising=hist_rising,
+                        ))
+
         return {
             "raw_idx": t,
             "date": bar.get("date", ""),
             "valid_bars_since_reset": self.valid_bars_since_reset,
             "new_fractal": new_fractal,
+            "last_fractal_kind": self.confirmed_fractals[-1].kind if self.confirmed_fractals else None,
             "signals": signals,
             "dif": dif,
             "dea": self.dea,
