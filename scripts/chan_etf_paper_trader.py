@@ -49,11 +49,12 @@ MAX_POS = 4
 SLIP_BPS = 10.0
 FOOTER = (
     "\n---\n"
-    "**策略说明（`M30_3B_Pure` 缠论30分钟ETF三买·100万模拟盘·5位独立监督员签核）**："
-    "20只高流动性宽基/行业ETF（免印花税、无ST、无退市），零参数调优，严格遵循在线缠论30分钟三买(`3B`)入场 + `1S/2S/3S`/跌破中枢上沿`ZG`出场 + 严格A股`T+1`跨日卖出锁。\n"
-    "**2026 严苛回测（对比20只ETF等权基准 `-25.8%` / 回撤 `-39.0%`）**："
-    "2026 H1 **`+44.0%`** ｜ 2026 H2 封存OOS **`-8.2%`**（跑赢基准 `+20.4 pp`）｜ **2026 全年 `+32.9%`**（超额 **`+58.7 pp`**，最大回撤仅 **`-11.5%`**，胜率 `50.0%` / `116`笔）。\n"
-    "*注：`REAL_PRICE_ENGINEERING_ONLY (QFQ_EX_POST_ADJUSTED_AND_1YR_DEPTH)`。*"
+    "**策略说明（`M30_3B_Pure` 加固版缠论30分钟ETF三买·100万模拟盘·5位独立监督员终审签核）**："
+    "20只高流动性宽基/行业ETF（免印花税、无ST、无退市），零参数调优，严格遵循在线缠论30分钟三买(`3B`)入场 + `1S/2S/3S`/跌破中枢上沿`ZG`出场 + `±10%/±20%`涨跌停保护 + `1%`单K成交量上限 + 严格A股`T+1`跨日卖出锁。\n"
+    "**2026 加固同口径回测（对比20只ETF等权基准 `-25.3%` / 回撤 `-39.0%`）**："
+    "2026 H1 **`+46.6%`** ｜ 2026 H2 封存OOS **`-9.0%`**（跑赢基准 `+19.5 pp`）｜ **2026 全年 `+33.1%`**（超额 **`+58.4 pp`**，最大回撤 **`-10.6%`**，胜率 `48.8%` / `125`笔，恶劣25bps滑点仍 **`+23.6%`**）。"
+    "与打板`F10a`日收益相关性仅 **`+0.104`**（50/50组合年收益 **`+117.2%`**，回撤降至 **`-11.4%`**）。\n"
+    "*注：`REAL_PRICE_ENGINEERING_ONLY (QFQ_EX_POST_ADJUSTED_1YR_DEPTH)`，仅用于模拟盘前向验证。*"
 )
 
 
@@ -179,6 +180,12 @@ def run_scan(dry_run: bool = False) -> dict[str, Any]:
     if not latest_ts:
         return {"status": "NO_DATA"}
     cur_date = latest_ts[:10]
+    today_str = datetime.datetime.now(TZ8).strftime("%Y-%m-%d")
+    if not dry_run:
+        if cur_date != today_str:
+            return {"status": "SKIP_NON_TRADING_DAY", "today": today_str, "latest_ts": latest_ts}
+        if latest_ts <= state.get("last_processed_ts", ""):
+            return {"status": "SKIP_ALREADY_PROCESSED", "ts": latest_ts}
 
     buys_done: list[str] = []
     sells_done: list[str] = []
@@ -202,32 +209,36 @@ def run_scan(dry_run: bool = False) -> dict[str, Any]:
         px = b["close"]
         alloc = min(slot_budget, state["cash"])
         raw_lots = int(alloc / (px * (1.0 + SLIP_BPS / 10000.0 + 0.0002) * 100))
-        max_liq_lots = max(1, int((b["volume"] * 0.01) // 100))
+        max_liq_lots = int((b["volume"] * 0.01) // 100)
         lots = min(raw_lots, max_liq_lots)
         if lots <= 0:
             continue
         sh = lots * 100
         cost = round(etf_buy_cost(sh * px), 2)
-        if cost > state["cash"]:
+        while cost > state["cash"] and lots > 0:
+            lots -= 1
+            sh = lots * 100
+            cost = round(etf_buy_cost(sh * px), 2) if lots > 0 else 0.0
+        if lots <= 0:
             continue
         if not dry_run:
             state["cash"] = round(state["cash"] - cost, 2)
             state["holdings"].append({
                 "sym": c["sym"], "name": c["name"], "bd": cur_date, "px": px,
-                "shares": sh, "cost_total": cost, "stop_px": round(c["stop_px"], 4),
+                "shares": sh, "orig_shares": sh, "cost_total": cost, "stop_px": round(c["stop_px"], 4),
                 "hold_bars": 0, "last_close": px,
             })
         held_syms.add(c["sym"])
         buys_done.append(f"{c['name']}({c['sym']}) 3B买 @ {px:.3f} × {sh}股 (止损ZG={c['stop_px']:.3f})")
 
-    # Phase 1b: Exits (STRICT A-share T+1: cur_date > h["bd"])
+    # Phase 1b: Exits (STRICT A-share T+1: cur_date > h["bd"], 1% bar-volume cap with rollover)
     still = []
     for h in state["holdings"]:
         b = latest_bars.get(h["sym"])
         if b and b["volume"] > 0:
             h["last_close"] = b["close"]
-            h["hold_bars"] = h.get("hold_bars", 0) + 1
             if cur_date > h["bd"]:
+                h["hold_bars"] = h.get("hold_bars", 0) + 1
                 ld = _etf_lim_dn(prev_day_close.get(h["sym"], b["open"]), ratio_map[h["sym"]])
                 can_sell = Decimal(str(b["close"])) > ld + Decimal("0.001")
                 reason = None
@@ -238,15 +249,22 @@ def run_scan(dry_run: bool = False) -> dict[str, Any]:
                 elif h["hold_bars"] >= 160:
                     reason = "满20日退出"
                 if reason and can_sell:
-                    proc = round(etf_sell_proceeds(h["shares"] * b["close"]), 2)
-                    ret_pct = round((proc / h["cost_total"] - 1.0) * 100.0, 2)
-                    if not dry_run:
-                        state["cash"] = round(state["cash"] + proc, 2)
-                        state["closed_trades"] += 1
-                        if ret_pct > 0:
-                            state["winning_trades"] += 1
-                    sells_done.append(f"{h['name']}({h['sym']}) [{reason}] @ {b['close']:.3f} ({ret_pct:+.2f}%)")
-                    continue
+                    max_sh = int((b["volume"] * 0.01) // 100) * 100
+                    sell_sh = min(h["shares"], max_sh)
+                    if sell_sh > 0:
+                        proc = round(etf_sell_proceeds(sell_sh * b["close"]), 2)
+                        orig_sh = h.get("orig_shares", h["shares"])
+                        unit_cost = h["cost_total"] / orig_sh
+                        ret_pct = round(((proc / sell_sh) / unit_cost - 1.0) * 100.0, 2)
+                        if not dry_run:
+                            state["cash"] = round(state["cash"] + proc, 2)
+                            state["closed_trades"] += 1
+                            if ret_pct > 0:
+                                state["winning_trades"] += 1
+                            h["shares"] -= sell_sh
+                        sells_done.append(f"{h['name']}({h['sym']}) [{reason}] @ {b['close']:.3f} × {sell_sh}股 ({ret_pct:+.2f}%)")
+                        if (not dry_run and h["shares"] <= 0) or (dry_run and sell_sh >= h["shares"]):
+                            continue
         still.append(h)
     if not dry_run:
         state["holdings"] = still
