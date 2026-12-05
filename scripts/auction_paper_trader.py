@@ -43,10 +43,9 @@ STAMP_DUTY = 0.0005
 FOOTER = (
     "\n---\n"
     "**策略说明（`auction-surge-0925` 09:25竞价爆量10条件·100万前向观察模拟盘）**："
-    "沪深主板非ST、总市值30-150亿、非昨日涨停、竞价涨幅>3.5%且**剔除一字板**、竞价金额>1000万、竞昨比>5%、"
-    "竞价量/昨最大1分钟量>0.5、3个月内有涨停、昨换手<30%；双槽50%仓位，T+1收盘封板续持、断板收盘卖（近跌停锁死顺延）。\n"
-    "**前向观察说明**：因免费源无历史多年1分钟K线，此前7条件日线代理回测呈负期望（且12月首周10只命中票中7只为一字板买不进），"
-    "本模拟盘专门用于实盘前向验证完整10条件去除一字板后的真实表现。"
+    "沪深主板非ST、总市值30-150亿、非昨日涨停、竞价涨幅>3.5%、竞价金额>1000万、竞昨比>5%、"
+    "竞价量/昨最大1分钟量>0.5、3个月内有涨停、昨换手<30%；双槽50%仓位，非涨停开盘即时买，**涨停开盘09:25锁资挂排单（15:05按盘中破板成交、全天死封撤单退回）**，T+1断板收盘卖（近跌停锁死顺延）。\n"
+    "**前向观察说明**：12月首周10只命中票中含3只全天死封一字（买不进）、4只盘中破板T字板、3只非涨停开盘；2026全年84只可成交T字板均值-2.67%（逆向选择），本模拟盘专门用于实盘前向验证完整10条件的真实表现。"
 )
 
 
@@ -102,6 +101,7 @@ def load_account() -> dict[str, Any]:
         "closed_trades": 0,
         "winning_trades": 0,
         "holdings": [],
+        "pending_limit_orders": [],
     }
 
 
@@ -146,6 +146,7 @@ def fetch_qt_batch(session: requests.Session, syms: list[str]) -> dict[str, dict
                     "name": p[1], "code": p[2],
                     "price": float(p[3] or 0), "prev_close": float(p[4] or 0),
                     "open": float(p[5] or 0), "vol_lots": float(p[6] or 0),
+                    "high": float(p[33] or 0), "low": float(p[34] or 0),
                     "ts_str": p[30], "turn": float(p[38] or 0),
                     "fcap": float(p[44] or 0), "tcap": float(p[45] or 0),
                 }
@@ -259,50 +260,87 @@ def phase_auction_scan(session: requests.Session, state: dict[str, Any], today: 
     buyable_hits.sort(key=lambda x: (-x["auc_wan"], x["code"]))
     one_word_hits.sort(key=lambda x: (-x["auc_wan"], x["code"]))
 
-    # Paper-trade up to MAX_POSITIONS on buyable hits
-    new_buys = []
-    held_codes = {h["code"] for h in state["holdings"]}
-    if buyable_hits and len(state["holdings"]) < MAX_POSITIONS:
-        eq = state["cash"] + sum(h["shares"] * quotes.get(to_tx(h["code"]), {}).get("open", h["buy_px"]) for h in state["holdings"])
-        for it in buyable_hits:
-            if len(state["holdings"]) + len(new_buys) >= MAX_POSITIONS:
-                break
-            if it["code"] in held_codes:
-                continue
-            fill_px = round(it["open"] * (1.0 + BUY_SLIP), 2)
-            lots = int(min(eq * 0.50, state["cash"]) / (fill_px * (1.0 + BUY_COMM) * 100.0))
-            if lots <= 0:
-                continue
-            shares = lots * 100
-            cost = round(shares * fill_px * (1.0 + BUY_COMM), 2)
-            if cost > state["cash"]:
-                continue
-            rec = {
-                "code": it["code"], "name": it["name"], "buy_day": today, "buy_px": fill_px,
-                "open_px": it["open"], "shares": shares, "gap_pct": it["gap_pct"],
-                "auc_wan": it["auc_wan"], "jzb": it["jzb"], "avm": it["avm"],
-            }
-            new_buys.append(rec)
-            held_codes.add(it["code"])
-            if not dry_run:
-                state["cash"] = round(state["cash"] - cost, 2)
-                state["holdings"].append(rec)
-                append_trade({"phase": "auction_buy", "date": today, **rec})
-        if not dry_run and new_buys:
-            save_account(state)
+    # Paper-trade up to MAX_POSITIONS:
+    # 1) Buyable non-limit-up hits fill immediately at open * (1 + BUY_SLIP)
+    # 2) Open-at-limit-up hits queue a pending_limit_order at limit_up (cash locked; filled at 15:05 ONLY if intraday low < limit_up - 0.005!)
+    state.setdefault("pending_limit_orders", [])
+    new_buys, queued_orders = [], []
+    held_codes = {h["code"] for h in state["holdings"]} | {o["code"] for o in state["pending_limit_orders"]}
+    used_slots = len(state["holdings"]) + len(state["pending_limit_orders"])
+    eq = (
+        state["cash"]
+        + sum(o["reserved_cash"] for o in state["pending_limit_orders"])
+        + sum(h["shares"] * quotes.get(to_tx(h["code"]), {}).get("open", h["buy_px"]) for h in state["holdings"])
+    )
+    avail_cash = state["cash"]
+    for it in buyable_hits:
+        if used_slots >= MAX_POSITIONS:
+            break
+        if it["code"] in held_codes:
+            continue
+        fill_px = round(it["open"] * (1.0 + BUY_SLIP), 2)
+        lots = int(min(eq * 0.50, avail_cash) / (fill_px * (1.0 + BUY_COMM) * 100.0))
+        if lots <= 0:
+            continue
+        shares = lots * 100
+        cost = round(shares * fill_px * (1.0 + BUY_COMM), 2)
+        if cost > avail_cash:
+            continue
+        rec = {
+            "code": it["code"], "name": it["name"], "buy_day": today, "buy_px": fill_px,
+            "open_px": it["open"], "shares": shares, "gap_pct": it["gap_pct"],
+            "auc_wan": it["auc_wan"], "jzb": it["jzb"], "avm": it["avm"],
+        }
+        new_buys.append(rec)
+        held_codes.add(it["code"])
+        used_slots += 1
+        avail_cash = round(avail_cash - cost, 2)
+        if not dry_run:
+            state["cash"] = avail_cash
+            state["holdings"].append(rec)
+            append_trade({"phase": "auction_buy", "date": today, **rec})
 
-    action_tag = "【买入】" if new_buys else "【未操作】"
+    for it in one_word_hits:
+        if used_slots >= MAX_POSITIONS:
+            break
+        if it["code"] in held_codes:
+            continue
+        lu_px = float(calc_lu(it["prev_close"]))
+        lots = int(min(eq * 0.50, avail_cash) / (lu_px * (1.0 + BUY_COMM) * 100.0))
+        if lots <= 0:
+            continue
+        shares = lots * 100
+        reserved = round(shares * lu_px * (1.0 + BUY_COMM), 2)
+        if reserved > avail_cash:
+            continue
+        qrec = {
+            "code": it["code"], "name": it["name"], "order_day": today, "limit_px": lu_px,
+            "prev_close": it["prev_close"], "shares": shares, "reserved_cash": reserved,
+            "gap_pct": it["gap_pct"], "auc_wan": it["auc_wan"], "jzb": it["jzb"], "avm": it["avm"],
+        }
+        queued_orders.append(qrec)
+        held_codes.add(it["code"])
+        used_slots += 1
+        avail_cash = round(avail_cash - reserved, 2)
+        if not dry_run:
+            state["cash"] = avail_cash
+            state["pending_limit_orders"].append(qrec)
+
+    if not dry_run and (new_buys or queued_orders):
+        save_account(state)
+
+    action_tag = "【买入】" if new_buys else ("【挂单】" if queued_orders else "【未操作】")
     buy_lines = [f"- **{b['name']}({b['code']})**｜开盘 `{b['gap_pct']:+.2f}%`｜竞价 `{b['auc_wan']:.0f}万`｜竞昨比 `{b['jzb']:.1f}%`｜竞/1分 `{b['avm']:.2f}`｜买价 `¥{b['buy_px']}` × `{b['shares']}股`" for b in new_buys]
-    ow_lines = [f"- {o['name']}({o['code']})｜开盘 `{o['gap_pct']:+.2f}%` [一字买不进]｜竞价 `{o['auc_wan']:.0f}万`｜竞昨比 `{o['jzb']:.1f}%`" for o in one_word_hits]
+    q_lines = [f"- **{o['name']}({o['code']})**｜开盘涨停 `{o['gap_pct']:+.2f}%` [09:25挂涨停价¥{o['limit_px']}排单，盘中破板即成交/死封撤单]｜竞价 `{o['auc_wan']:.0f}万`｜竞昨比 `{o['jzb']:.1f}%`" for o in queued_orders]
     md = (
         f"### {action_tag}好｜calm，竞价异动10条件·09:25选股 ({today})\n"
-        f"- 沪深主板初筛 `{len(stage1)}` 只 → 精确命中可买 `{len(buyable_hits)}` 只 / 一字买不进 `{len(one_word_hits)}` 只\n"
-        f"- **今日模拟买入 ({len(new_buys)} 笔)**：\n" + ("\n".join(buy_lines) if buy_lines else "- 无可买标的") +
-        ("\n- **一字板拦截对照 (买不进未记账)**：\n" + "\n".join(ow_lines) if ow_lines else "") +
-        f"\n- **当前账户**：可用现金 `¥{state['cash']:,.2f}` ｜ 持仓 `{len(state['holdings'])}/{MAX_POSITIONS}` 只"
+        f"- 沪深主板初筛 `{len(stage1)}` 只 → 精确命中非涨停 `{len(buyable_hits)}` 只 / 涨停开盘 `{len(one_word_hits)}` 只\n"
+        f"- **今日即时买入 ({len(new_buys)} 笔)**：\n" + ("\n".join(buy_lines) if buy_lines else "- 无") +
+        (f"\n- **今日涨停排单 ({len(queued_orders)} 笔，15:05按是否破板核验)**：\n" + "\n".join(q_lines) if q_lines else "") +
+        f"\n- **当前账户**：可用现金 `¥{avail_cash:,.2f}` ｜ 持仓 `{len(state['holdings']) + (len(new_buys) if dry_run else 0)}` + 排单 `{len(state['pending_limit_orders']) + (len(queued_orders) if dry_run else 0)}` / `{MAX_POSITIONS}` 槽"
     )
     dt_res = send_dingtalk(f"{action_tag}好｜竞价异动10条件选股 {today}", md, dry_run=dry_run)
-    return {"status": "OK", "phase": "auction_scan", "buyable": buyable_hits, "one_word": one_word_hits, "new_buys": new_buys, "dingtalk": dt_res}
+    return {"status": "OK", "phase": "auction_scan", "buyable": buyable_hits, "one_word": one_word_hits, "new_buys": new_buys, "queued_orders": queued_orders, "dingtalk": dt_res}
 
 
 def phase_close_settle(session: requests.Session, state: dict[str, Any], today: str, dry_run: bool) -> dict[str, Any]:
@@ -310,6 +348,38 @@ def phase_close_settle(session: requests.Session, state: dict[str, Any], today: 
     live_d = q_idx.get("sh000001", {}).get("ts_str", "")[:8]
     if not dry_run and live_d and live_d != today.replace("-", ""):
         return {"status": "NON_TRADING_DAY", "today": today, "live_quote_date": live_d}
+
+    # Step 1: Settle today's pending_limit_orders (T-board broke open -> filled at limit_px; dead one-word -> expired unfilled!)
+    state.setdefault("pending_limit_orders", [])
+    tboard_fills, one_word_expired = [], []
+    if state["pending_limit_orders"]:
+        q_pend = fetch_qt_batch(session, [to_tx(o["code"]) for o in state["pending_limit_orders"]])
+        rem_pending = []
+        for o in state["pending_limit_orders"]:
+            if o["order_day"] > today:
+                rem_pending.append(o); continue
+            q = q_pend.get(to_tx(o["code"]))
+            if not q or q["low"] <= 0:
+                rem_pending.append(o); continue
+            broke_open = q["low"] < o["limit_px"] - 0.005
+            if broke_open:
+                hrec = {
+                    "code": o["code"], "name": o["name"], "buy_day": o["order_day"],
+                    "buy_px": o["limit_px"], "open_px": o["limit_px"], "shares": o["shares"],
+                    "gap_pct": o["gap_pct"], "auc_wan": o["auc_wan"], "jzb": o["jzb"], "avm": o["avm"],
+                    "entry_type": "tboard_queue_fill",
+                }
+                if not dry_run:
+                    state["holdings"].append(hrec)
+                    append_trade({"phase": "tboard_queue_fill", "date": today, "day_low": q["low"], **hrec})
+                tboard_fills.append(f"{o['name']}({o['code']}) 盘中破板(低¥{q['low']})→按涨停¥{o['limit_px']}成交×{o['shares']}股")
+            else:
+                if not dry_run:
+                    state["cash"] = round(state["cash"] + o["reserved_cash"], 2)
+                    append_trade({"phase": "one_word_unfilled", "date": today, **o})
+                one_word_expired.append(f"{o['name']}({o['code']}) 全天死封一字→撤单退回¥{o['reserved_cash']:,.0f}")
+        if not dry_run:
+            state["pending_limit_orders"] = rem_pending
 
     sold_today, held_lines = [], []
     if state["holdings"]:
@@ -347,20 +417,23 @@ def phase_close_settle(session: requests.Session, state: dict[str, Any], today: 
         pnl = (px / h["buy_px"] - 1.0) * 100.0
         held_lines.append(f"{h['name']}({h['code']}) {h['shares']}股 现价¥{px} ({pnl:+.2f}%)")
 
-    equity = round(state["cash"] + mkt_val, 2)
+    pending_cash = sum(o["reserved_cash"] for o in state.get("pending_limit_orders", []))
+    equity = round(state["cash"] + pending_cash + mkt_val, 2)
     tot_ret = round((equity / state["initial_capital"] - 1.0) * 100.0, 2)
     if not dry_run:
         state["peak_equity"] = max(state["peak_equity"], equity)
         state["max_drawdown_pct"] = min(state["max_drawdown_pct"], round((equity / state["peak_equity"] - 1.0) * 100.0, 2))
         save_account(state)
 
-    action_tag = "【卖出】" if sold_today else "【未操作】"
+    action_tag = "【卖出】" if sold_today else ("【买入】" if tboard_fills else "【未操作】")
     wr = round(state["winning_trades"] / state["closed_trades"] * 100.0, 1) if state["closed_trades"] else 0.0
     md = (
         f"### {action_tag}好｜calm，竞价异动10条件·收盘结算 ({today} 15:05)\n"
         f"- **账户总资产**：`¥{equity:,.2f}`（累计收益 **`{tot_ret:+.2f}%`** ｜ 最大回撤 `{state['max_drawdown_pct']:+.2f}%`）\n"
         f"- **已平仓**：`{state['closed_trades']}` 笔（胜率 `{wr:.1f}%`）｜ **今日卖出**：{', '.join(sold_today) if sold_today else '无'}\n"
-        f"- **当前持仓 ({len(state['holdings'])}/{MAX_POSITIONS})**：\n" + ("\n".join(f"  - {x}" for x in held_lines) if held_lines else "  - 空仓")
+        + (f"- **涨停排单破板成交**：{'；'.join(tboard_fills)}\n" if tboard_fills else "")
+        + (f"- **全天死封撤单退回**：{'；'.join(one_word_expired)}\n" if one_word_expired else "")
+        + f"- **当前持仓 ({len(state['holdings'])}/{MAX_POSITIONS})**：\n" + ("\n".join(f"  - {x}" for x in held_lines) if held_lines else "  - 空仓")
     )
     dt_res = send_dingtalk(f"{action_tag}好｜竞价异动10条件收盘结算 {today}", md, dry_run=dry_run)
     return {"status": "OK", "phase": "close_settle", "equity": equity, "dingtalk": dt_res}
