@@ -883,10 +883,101 @@ def phase_close_settle(strategy_id: str, session: requests.Session, state: dict[
     return {"status": "OK", "strategy": strategy_id, "phase": "close_settle", "equity": equity, "total_ret_pct": total_ret, "dingtalk": dt_res}
 
 
+def phase_pre_close_sell(strategy_id: str, session: requests.Session, state: dict, today: str, dry_run: bool = False) -> dict:
+    """14:52 尾盘实盘卖出执行与即时钉钉提醒（距15:00收盘留出5~8分钟下单窗口）。"""
+    spec = STRATEGIES[strategy_id]
+    if not dry_run and "pre_close_sell" in state.get("completed_phases", {}).get(today, []):
+        return {"status": "ALREADY_DONE", "strategy": strategy_id, "phase": "pre_close_sell", "date": today}
+    q_idx = fetch_qt_quotes(session, ["sh000001", "sz399006"])
+    live_date_raw = q_idx.get("sh000001", {}).get("ts_str", "")[:8]
+    if not dry_run and live_date_raw and live_date_raw != today.replace("-", ""):
+        return {"status": "NON_TRADING_DAY", "strategy": strategy_id, "phase": "pre_close_sell", "date": today, "live_quote_date": live_date_raw}
+
+    eligible = [h for h in state["holdings"] if h["buy_day"] < today]
+    if not eligible:
+        if not dry_run:
+            state.setdefault("completed_phases", {}).setdefault(today, [])
+            if "pre_close_sell" not in state["completed_phases"][today]:
+                state["completed_phases"][today].append("pre_close_sell")
+            save_account(strategy_id, state)
+        return {"status": "NO_ELIGIBLE_HOLDINGS", "strategy": strategy_id, "phase": "pre_close_sell", "date": today}
+
+    q_held = fetch_qt_quotes(session, [code_to_tx(h["code"]) for h in state["holdings"]])
+    still: list[dict] = []
+    sold_now: list[str] = []
+    keep_notes: list[str] = []
+
+    for h in state["holdings"]:
+        if h["buy_day"] >= today:
+            still.append(h)
+            continue
+        q = q_held.get(code_to_tx(h["code"]))
+        if not q or q["price"] <= 0:
+            still.append(h)
+            continue
+        ratio = Decimal(str(h["board_pct"])) / Decimal("100")
+        lim_up, lim_dn = calc_limit_up(q["prev_close"], ratio), calc_limit_down(q["prev_close"], ratio)
+        cur_dec = Decimal(str(q["price"]))
+        next_hold_days = h.get("hold_days", 0) + 1
+        is_zt_today = cur_dec >= lim_up - Decimal("0.01")
+        if spec.get("harsh_sell"):
+            is_ld_blocked = (cur_dec <= lim_dn + Decimal("0.03")) or (q["price"] <= float(lim_dn) * 1.003)
+        else:
+            is_ld_blocked = cur_dec <= lim_dn + Decimal("0.01")
+
+        if is_zt_today:
+            keep_notes.append(f"{h['name']}({h['code']}) 封板中 ¥{q['price']} → 继续持有")
+            still.append(h)
+            continue
+        exit_mode = spec.get("exit_mode", "BrokenOpenCut")
+        if exit_mode == "HoldGreen2D" and next_hold_days == 1 and q["price"] >= q["prev_close"] * 1.01 and q["price"] > q["open"]:
+            keep_notes.append(f"{h['name']}({h['code']}) 走强收红 ¥{q['price']} → 留仓多拿1天")
+            still.append(h)
+            continue
+        if exit_mode == "HoldStrongGreen2D" and next_hold_days == 1 and q["price"] >= q["prev_close"] * 1.03 and q["price"] > q["open"]:
+            keep_notes.append(f"{h['name']}({h['code']}) 强势收红 ¥{q['price']} → 留仓多拿1天")
+            still.append(h)
+            continue
+        if is_ld_blocked:
+            keep_notes.append(f"{h['name']}({h['code']}) 跌停附近卖不出 ¥{q['price']} → 顺延")
+            still.append(h)
+            continue
+
+        proceeds = h["shares"] * q["price"] * (1.0 - FEE_ONE_WAY)
+        ret_pct = round(((q["price"] * (1 - FEE_ONE_WAY)) / (h["buy_px"] * (1 + FEE_ONE_WAY)) - 1) * 100, 2)
+        if not dry_run:
+            state["cash"] = round(state["cash"] + proceeds, 2)
+            state["closed_trades"] += 1
+            if ret_pct > 0:
+                state["winning_trades"] += 1
+            append_trade(strategy_id, {"phase": "pre_close_BreakSell", "date": today, **h, "hold_days": next_hold_days, "sell_px": q["price"], "ret_pct": ret_pct})
+        sold_now.append(f"**{h['name']}({h['code']})** 卖出 `{h['shares']}` 股 @ `¥{q['price']}`（盈亏 **`{ret_pct:+.2f}%`**）")
+
+    if not dry_run:
+        state["holdings"] = still
+        state.setdefault("completed_phases", {}).setdefault(today, [])
+        if "pre_close_sell" not in state["completed_phases"][today]:
+            state["completed_phases"][today].append("pre_close_sell")
+        save_account(strategy_id, state)
+
+    if not sold_now:
+        return {"status": "NO_SELL_NEEDED", "strategy": strategy_id, "phase": "pre_close_sell", "date": today, "kept": keep_notes}
+
+    md = (
+        f"### 【卖出】好｜calm，{spec['label']}·尾盘即时卖出提醒 ({today} 14:52)\n"
+        f"- **立即卖出（距收盘集合竞价还有约 5 分钟）**：\n"
+        + "\n".join(f"  - {s}" for s in sold_now)
+        + ("\n- **继续保留持仓**：\n" + "\n".join(f"  - {k}" for k in keep_notes) if keep_notes else "")
+        + f"\n- **卖出后可用现金**：`¥{state['cash']:,.2f}` ｜ 剩余持仓 `{len(still)}/{spec['max_positions']}` 只"
+    )
+    dt_res = send_dingtalk(strategy_id, f"【卖出】好｜{spec['label']}尾盘卖出 {today} 14:52", md, dry_run=dry_run)
+    return {"status": "OK", "strategy": strategy_id, "phase": "pre_close_sell", "sold": sold_now, "kept": keep_notes, "dingtalk": dt_res}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--strategy", default="b13_v3", choices=list(STRATEGIES.keys()))
-    parser.add_argument("--phase", required=True, choices=["pre_open", "intraday_scan", "close_settle"])
+    parser.add_argument("--phase", required=True, choices=["pre_open", "intraday_scan", "pre_close_sell", "close_settle"])
     parser.add_argument("--date", default=datetime.datetime.now(TZ8).strftime("%Y-%m-%d"))
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -898,6 +989,8 @@ def main():
             res = phase_pre_open(args.strategy, session, state, args.date, dry_run=args.dry_run)
         elif args.phase == "intraday_scan":
             res = phase_intraday_scan(args.strategy, session, state, args.date, dry_run=args.dry_run)
+        elif args.phase == "pre_close_sell":
+            res = phase_pre_close_sell(args.strategy, session, state, args.date, dry_run=args.dry_run)
         else:
             res = phase_close_settle(args.strategy, session, state, args.date, dry_run=args.dry_run)
         print(json.dumps(res, ensure_ascii=False, indent=2))
