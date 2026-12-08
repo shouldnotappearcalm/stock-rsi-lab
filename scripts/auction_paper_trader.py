@@ -439,15 +439,74 @@ def phase_close_settle(session: requests.Session, state: dict[str, Any], today: 
     return {"status": "OK", "phase": "close_settle", "equity": equity, "dingtalk": dt_res}
 
 
+def phase_pre_close_sell(session: requests.Session, state: dict[str, Any], today: str, dry_run: bool) -> dict[str, Any]:
+    """14:52 尾盘即时卖出执行与钉钉提醒（距15:00收盘留出5~8分钟下单时间）。"""
+    q_idx = fetch_qt_batch(session, ["sh000001"])
+    live_d = q_idx.get("sh000001", {}).get("ts_str", "")[:8]
+    if not dry_run and live_d and live_d != today.replace("-", ""):
+        return {"status": "NON_TRADING_DAY", "phase": "pre_close_sell", "today": today, "live_quote_date": live_d}
+
+    eligible = [h for h in state["holdings"] if h["buy_day"] < today]
+    if not eligible:
+        return {"status": "NO_ELIGIBLE_HOLDINGS", "phase": "pre_close_sell", "today": today}
+
+    q_held = fetch_qt_batch(session, [to_tx(h["code"]) for h in state["holdings"]])
+    still, sold_now, keep_notes = [], [], []
+    for h in state["holdings"]:
+        if h["buy_day"] >= today:
+            still.append(h); continue
+        q = q_held.get(to_tx(h["code"]))
+        if not q or q["price"] <= 0:
+            still.append(h); continue
+        lu, ld = calc_lu(q["prev_close"]), calc_ld(q["prev_close"])
+        cdec = Decimal(str(q["price"]))
+        if cdec >= lu - Decimal("0.01"):
+            keep_notes.append(f"{h['name']}({h['code']}) 封板中 ¥{q['price']} → 继续持有")
+            still.append(h); continue
+        if cdec <= ld + Decimal("0.03") or q["price"] <= float(ld) * 1.003:
+            keep_notes.append(f"{h['name']}({h['code']}) 跌停附近卖不出 ¥{q['price']} → 顺延")
+            still.append(h); continue
+        proceeds = h["shares"] * q["price"] * (1.0 - SELL_COMM - STAMP_DUTY)
+        ret_pct = round(((q["price"] * (1.0 - SELL_COMM - STAMP_DUTY)) / (h["buy_px"] * (1.0 + BUY_COMM)) - 1.0) * 100.0, 2)
+        if not dry_run:
+            state["cash"] = round(state["cash"] + proceeds, 2)
+            state["closed_trades"] += 1
+            if ret_pct > 0:
+                state["winning_trades"] += 1
+            append_trade({"phase": "pre_close_sell", "date": today, **h, "sell_px": q["price"], "ret_pct": ret_pct})
+        sold_now.append(f"**{h['name']}({h['code']})** 卖出 `{h['shares']}` 股 @ `¥{q['price']}`（盈亏 **`{ret_pct:+.2f}%`**）")
+
+    if not dry_run and sold_now:
+        state["holdings"] = still
+        save_account(state)
+
+    if not sold_now:
+        return {"status": "NO_SELL_NEEDED", "phase": "pre_close_sell", "today": today, "kept": keep_notes}
+
+    md = (
+        f"### 【卖出】好｜calm，竞价异动10条件·尾盘即时卖出提醒 ({today} 14:52)\n"
+        f"- **立即卖出（距收盘集合竞价还有约 5 分钟）**：\n" + "\n".join(f"  - {s}" for s in sold_now)
+        + ("\n- **继续保留持仓**：\n" + "\n".join(f"  - {k}" for k in keep_notes) if keep_notes else "")
+        + f"\n- **卖出后可用现金**：`¥{state['cash']:,.2f}` ｜ 剩余持仓 `{len(still)}/{MAX_POSITIONS}` 只"
+    )
+    dt_res = send_dingtalk(f"【卖出】好｜竞价异动10条件尾盘卖出 {today} 14:52", md, dry_run=dry_run)
+    return {"status": "OK", "phase": "pre_close_sell", "sold": sold_now, "kept": keep_notes, "dingtalk": dt_res}
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--phase", required=True, choices=["auction_scan", "close_settle"])
+    ap.add_argument("--phase", required=True, choices=["auction_scan", "pre_close_sell", "close_settle"])
     ap.add_argument("--date", default=datetime.datetime.now(TZ8).strftime("%Y-%m-%d"))
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     session = make_session()
     state = load_account()
-    res = phase_auction_scan(session, state, args.date, args.dry_run) if args.phase == "auction_scan" else phase_close_settle(session, state, args.date, args.dry_run)
+    if args.phase == "auction_scan":
+        res = phase_auction_scan(session, state, args.date, args.dry_run)
+    elif args.phase == "pre_close_sell":
+        res = phase_pre_close_sell(session, state, args.date, args.dry_run)
+    else:
+        res = phase_close_settle(session, state, args.date, args.dry_run)
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
 
